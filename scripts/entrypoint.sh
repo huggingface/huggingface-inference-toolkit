@@ -119,9 +119,13 @@ fi
 # gunicorn rather than uvicorn directly: WORKERS lets a node host several workers per GPU, which is
 # what makes idle unloading worth it, and --graceful-timeout gives a worker time to finish the
 # inference it is running instead of being killed mid-request (gunicorn's own default is 30s).
+# --keep-alive has to outlast the idle timeout of whatever proxy pools connections to this server:
+# gunicorn's own default is 2s, and a proxy that still holds a connection the server has just
+# closed loses the request it sends on it.
 exec gunicorn webservice_starlette:app \
   -k uvicorn.workers.UvicornWorker \
   --workers ${WORKERS:-1} \
   --bind 0.0.0.0:${PORT} \
   --timeout ${TIMEOUT:-30} \
-  --graceful-timeout ${GRACEFUL_TIMEOUT:-300}
+  --graceful-timeout ${GRACEFUL_TIMEOUT:-300} \
+  --keep-alive ${KEEP_ALIVE:-5}
