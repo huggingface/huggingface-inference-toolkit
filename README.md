@@ -320,6 +320,14 @@ The `TIMEOUT` environment variable defines gunicorn's worker timeout in seconds.
 TIMEOUT="30"
 ```
 
+#### `KEEP_ALIVE`
+
+The `KEEP_ALIVE` environment variable defines how long, in seconds, the server keeps an idle keep-alive connection open before closing it. It should exceed the idle timeout of the proxy or load balancer in front of the server: one that reuses a pooled connection the server has just closed loses that request, which surfaces as an occasional 502. The default value is `5`, uvicorn's own default, against gunicorn's default of 2.
+
+```bash
+KEEP_ALIVE="5"
+```
+
 #### `DISCARD_LEFT`
 
 The `DISCARD_LEFT` environment variable makes the toolkit skip a queued request whose caller has already disconnected, answering `204` instead of spending a model call on a response nobody will read. Useful when clients time out and retry. The default value is `"0"`; set it to `"1"` to enable it.

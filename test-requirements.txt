@@ -6,7 +6,10 @@ pytest-sugar
 parameterized
 mock==2.0.0
 psutil
-datasets
+# Pinned with pyarrow: their latest releases want huggingface-hub 2.x and NumPy 2, and pip then
+# replaces the huggingface_hub the image pins for transformers.
+datasets==5.0.1
+pyarrow==25.0.1
 docker
 requests
 tenacity
