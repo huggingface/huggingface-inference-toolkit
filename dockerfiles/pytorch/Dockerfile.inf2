@@ -51,7 +51,9 @@ RUN rm -rf /var/lib/apt/lists/* \
  && rm -rf /tmp/tmp* \
  && apt-get clean
 
-RUN pip install --no-cache-dir "protobuf>=3.18.3,<4" setuptools==69.5.1 packaging
+# jammy's pip 22.0.2 crashes resolving the neuron index (pypa/pip#10851)
+RUN pip install --no-cache-dir -U pip \
+ && pip install --no-cache-dir "protobuf>=3.18.3,<4" setuptools==69.5.1 packaging
  
 WORKDIR /
 
