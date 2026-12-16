@@ -7,7 +7,8 @@ from pathlib import Path
 
 import pytest
 from transformers.file_utils import is_torch_available
-from transformers.testing_utils import require_tf, require_torch, slow
+from transformers.testing_utils import require_torch, slow
+from transformers.utils import is_tf_available
 
 from huggingface_inference_toolkit import heavy_utils as hf_heavy_utils
 from huggingface_inference_toolkit.handler import get_inference_handler_either_custom_or_default_handler
@@ -23,6 +24,7 @@ from huggingface_inference_toolkit.utils import (
     should_discard_left,
 )
 
+require_tf = pytest.mark.skipif(not is_tf_available(), reason="test requires TensorFlow")
 TASK_MODEL = "sshleifer/tiny-dbmdz-bert-large-cased-finetuned-conll03-english"
 
 
