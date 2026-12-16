@@ -4,7 +4,8 @@ from typing import Dict
 
 import numpy as np
 import pytest
-from transformers.testing_utils import require_tf, require_torch
+from transformers.testing_utils import require_torch
+from transformers.utils import is_tf_available
 
 from huggingface_inference_toolkit.handler import (
     HuggingFaceHandler,
@@ -15,6 +16,7 @@ from huggingface_inference_toolkit.heavy_utils import (
     load_repository_from_hf,
 )
 
+require_tf = pytest.mark.skipif(not is_tf_available(), reason="test requires TensorFlow")
 TASK = "text-classification"
 MODEL = "hf-internal-testing/tiny-random-distilbert"
 
