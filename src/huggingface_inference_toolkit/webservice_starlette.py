@@ -2,7 +2,6 @@ import asyncio
 import os
 from contextlib import asynccontextmanager
 from pathlib import Path
-from time import perf_counter
 
 import orjson
 from anyio import Semaphore
@@ -11,7 +10,12 @@ from starlette.responses import PlainTextResponse, Response
 from starlette.routing import Route
 
 from huggingface_inference_toolkit import idle
-from huggingface_inference_toolkit.async_utils import MAX_CONCURRENT_THREADS, MAX_THREADS_GUARD, async_call
+from huggingface_inference_toolkit.async_utils import (
+    MAX_CONCURRENT_THREADS,
+    MAX_THREADS_GUARD,
+    CallTiming,
+    async_call,
+)
 from huggingface_inference_toolkit.const import (
     HF_FRAMEWORK,
     HF_HUB_TOKEN,
@@ -222,20 +226,24 @@ async def _predict(request):
         # at any level of it would otherwise reach the pipeline.
         deserialized_body = decode_media_string_input(task, deserialized_body, path="", is_media=False)
 
-        # tracks request time
-        start_time = perf_counter()
+        # tracks how long the request queued for a slot, and how long the handler then ran
+        timing = CallTiming()
         # run async not blocking call, skipping it if the caller is gone by the time a slot frees
         pred = await async_call(
-            inference_handler, deserialized_body, request=request if should_discard_left() else None
-        )
-        # log request time
-        logger.info(
-            f"POST {request.url.path} | Duration: {(perf_counter()-start_time) *1000:.2f} ms"
+            inference_handler,
+            deserialized_body,
+            request=request if should_discard_left() else None,
+            timing=timing,
         )
 
         if pred is None:
             logger.info("No content returned as caller already left")
             return Response(status_code=204)
+
+        logger.info(
+            f"POST {request.url.path} | Queued: {timing.queued * 1000:.2f} ms"
+            f" | Duration: {timing.compute * 1000:.2f} ms"
+        )
 
         # response extracts content from request
         accept = request.headers.get("accept", None)
@@ -248,7 +256,12 @@ async def _predict(request):
         serialized_response_body = ContentType.get_serializer(accept).serialize(
             pred, accept
         )
-        return Response(serialized_response_body, media_type=accept)
+        # Seconds the handler ran: neither the wait for a slot nor the (de)serialization around it
+        return Response(
+            serialized_response_body,
+            media_type=accept,
+            headers={"X-Compute-Time": f"{timing.compute:.4f}"},
+        )
     except Exception as e:
         logger.error(e)
         return Response(

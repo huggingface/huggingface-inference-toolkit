@@ -1,3 +1,5 @@
+from dataclasses import dataclass
+from time import perf_counter
 from typing import Callable, Optional, TypeVar
 
 import anyio
@@ -15,10 +17,23 @@ T = TypeVar("T")
 P = ParamSpec("P")
 
 
+@dataclass
+class CallTiming:
+    """How long an `async_call` waited for a slot and how long its handler ran, in seconds."""
+
+    queued: float = 0.0
+    # None when the handler did not run to completion
+    compute: Optional[float] = None
+
+
 # moves blocking call to asyncio threadpool limited to 1 to not overload the system
 # REF: https://stackoverflow.com/a/70929141
 async def async_call(
-    handler: Callable[P, T], *args, request: Optional[Request] = None, **kwargs
+    handler: Callable[P, T],
+    *args,
+    request: Optional[Request] = None,
+    timing: Optional[CallTiming] = None,
+    **kwargs,
 ) -> Optional[T]:
     """
     Run `handler` in the threadpool, once a slot is free.
@@ -31,14 +46,23 @@ async def async_call(
 
     A missed detection only costs us an inference we could have skipped; it never discards a
     request whose caller is still waiting.
+
+    When `timing` is given, it is filled with the time spent waiting for the slot and the time the
+    handler took, kept apart so that the latter says what the call itself cost.
     """
     logger.info("Setting blocking call to async handler")
+    queued_at = perf_counter()
     async with MAX_THREADS_GUARD:
         logger.info("Async call semaphore passed")
         if request is not None and await _caller_left(request):
             logger.info("Discarding request as the caller already left")
             return None
-        return await anyio.to_thread.run_sync(handler, *args, **kwargs)
+        started_at = perf_counter()
+        result = await anyio.to_thread.run_sync(handler, *args, **kwargs)
+        if timing is not None:
+            timing.queued = started_at - queued_at
+            timing.compute = perf_counter() - started_at
+        return result
 
 
 async def _caller_left(request: Request) -> bool:
