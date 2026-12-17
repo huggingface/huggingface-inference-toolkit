@@ -65,9 +65,11 @@ def get_legacy_transformers_pipeline(task=None, model_dir=None, device=-1, **kwa
     tokenizer = transformers.AutoTokenizer.from_pretrained(model_dir, trust_remote_code=trust_remote_code)
 
     # transformers 4.x `pipeline()` fallback: a bare `translation` task takes the language pair of the
-    # first `translation_XX_to_YY` entry of the model's task_specific_params.
-    if task == "translation" and model.config.task_specific_params:
-        for key in model.config.task_specific_params:
+    # first `translation_XX_to_YY` entry of the model's task_specific_params. transformers v5 sets the
+    # attribute only when config.json has it.
+    task_specific_params = getattr(model.config, "task_specific_params", None)
+    if task == "translation" and task_specific_params:
+        for key in task_specific_params:
             if key.startswith("translation"):
                 logger.warning(
                     '"translation" task was used, instead of "translation_XX_to_YY", defaulting to "%s"', key
