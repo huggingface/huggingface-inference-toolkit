@@ -3,12 +3,12 @@ FROM ubuntu:22.04 AS base
 
 LABEL maintainer="Hugging Face"
 
-ARG NEURONX_COLLECTIVES_LIB_VERSION=2.22.33.0-d2128d1aa
-ARG NEURONX_RUNTIME_LIB_VERSION=2.22.19.0-5856c0b42
-ARG NEURONX_TOOLS_VERSION=2.19.0.0
+ARG NEURONX_COLLECTIVES_LIB_VERSION=2.28.27.0-bc30ece58
+ARG NEURONX_RUNTIME_LIB_VERSION=2.28.23.0-dd5879008
+ARG NEURONX_TOOLS_VERSION=2.26.14.0
 
 # HF ARGS
-ARG OPTIMUM_NEURON_VERSION=0.0.28
+ARG OPTIMUM_NEURON_VERSION=0.4.5
 
 # See http://bugs.python.org/issue19846
 ENV LANG=C.UTF-8
@@ -58,11 +58,7 @@ RUN pip install --no-cache-dir -U pip \
 WORKDIR /
 
 # install Hugging Face libraries and its dependencies
-RUN pip install --extra-index-url https://pip.repos.neuron.amazonaws.com --no-cache-dir optimum-neuron[neuronx]==${OPTIMUM_NEURON_VERSION} \
- && pip install --no-deps --no-cache-dir -U torchvision==0.16.*
-
-# FIXME
-RUN pip install --extra-index-url https://pip.repos.neuron.amazonaws.com git+https://github.com/huggingface/optimum-neuron.git@5237fb0ada643ba471f60ed3a5d2eef3b66e8e59
+RUN pip install --extra-index-url https://pip.repos.neuron.amazonaws.com --no-cache-dir optimum-neuron[neuronx]==${OPTIMUM_NEURON_VERSION}
 
 COPY . .
 

@@ -14,7 +14,7 @@ from typing import Any, Dict, List, Optional
 from huggingface_hub import constants
 from transformers import AutoConfig
 
-from optimum.neuron.utils import get_hub_cached_entries
+from optimum.neuron.cache import get_hub_cached_entries
 from optimum.neuron.utils.version_utils import get_neuronxcc_version
 
 logging.basicConfig(level=logging.DEBUG, format='%(asctime)s - %(name)s - %(levelname)s - %(message)s', force=True)
@@ -92,7 +92,17 @@ def lookup_compatible_cached_model(
 ) -> Optional[Dict[str, Any]]:
     # Reuse the same mechanic as the one in use to configure the tgi server part
     # The only difference here is that we stay as flexible as possible on the compatibility part
-    entries = get_hub_cached_entries(model_id, "inference")
+    # The task is part of the cache key, and optimum cannot infer it from a local model directory
+    task = os.getenv("HF_TASK")
+    if not task:
+        logger.info("HF_TASK not set, skipping the neuron cache lookup")
+        return None
+    try:
+        entries = get_hub_cached_entries(model_id, task=task)
+    except ValueError as e:
+        # Raised when the cache repo holds no registry for the installed neuronx-cc version
+        logger.info("No neuron cache entries: %s", e)
+        return None
 
     logger.debug(
         "Found %d cached entries for model %s, revision %s",
