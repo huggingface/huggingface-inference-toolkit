@@ -4,6 +4,6 @@
 # Includes `peft` because PEFT requires torch: keeping it here rather than in the core set means
 # torch is not installed unless this extra is asked for.
 torch==2.6.0
-torchvision
-torchaudio
-peft==0.15.1
+torchvision==0.21.0
+torchaudio==2.6.0
+peft==0.19.1

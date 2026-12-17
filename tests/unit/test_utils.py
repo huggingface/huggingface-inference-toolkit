@@ -6,9 +6,7 @@ import tempfile
 from pathlib import Path
 
 import pytest
-from transformers.file_utils import is_torch_available
 from transformers.testing_utils import require_torch, slow
-from transformers.utils import is_tf_available
 
 from huggingface_inference_toolkit import heavy_utils as hf_heavy_utils
 from huggingface_inference_toolkit.handler import get_inference_handler_either_custom_or_default_handler
@@ -24,7 +22,6 @@ from huggingface_inference_toolkit.utils import (
     should_discard_left,
 )
 
-require_tf = pytest.mark.skipif(not is_tf_available(), reason="test requires TensorFlow")
 TASK_MODEL = "sshleifer/tiny-dbmdz-bert-large-cased-finetuned-conll03-english"
 
 
@@ -37,23 +34,6 @@ def test_load_revision_repository_from_hf():
         folder_contents = os.listdir(storage_folder)
         # revision doesn't have tokenizer
         assert "tokenizer_config.json" not in folder_contents
-
-
-@require_tf
-def test_load_tensorflow_repository_from_hf():
-    MODEL = "lysandre/tiny-bert-random"
-    with tempfile.TemporaryDirectory() as tmpdirname:
-        tf_tmp = Path(tmpdirname).joinpath("tf")
-        tf_tmp.mkdir(parents=True, exist_ok=True)
-
-        storage_folder = load_repository_from_hf(MODEL, tf_tmp, framework="tensorflow")
-        # folder contains all config files and pytorch_model.bin
-        folder_contents = os.listdir(storage_folder)
-        assert "pytorch_model.bin" not in folder_contents
-        # filter framework
-        assert "tf_model.h5" in folder_contents
-        # revision doesn't have tokenizer
-        assert "tokenizer_config.json" in folder_contents
 
 
 def test_load_onnx_repository_from_hf():
@@ -103,15 +83,6 @@ def test_gpu_available():
 def test_get_framework_pytorch():
     framework = _get_framework()
     assert framework == "pytorch"
-
-
-@require_tf
-def test_get_framework_tensorflow():
-    framework = _get_framework()
-    if is_torch_available():
-        assert framework == "pytorch"
-    else:
-        assert framework == "tensorflow"
 
 
 @require_torch
