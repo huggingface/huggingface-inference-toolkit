@@ -14,6 +14,7 @@ diffusers tasks are.
 
 import re
 
+from huggingface_inference_toolkit.logging import logger
 from huggingface_inference_toolkit.vendor.question_answering import QuestionAnsweringPipeline
 from huggingface_inference_toolkit.vendor.text2text_generation import (
     SummarizationPipeline,
@@ -62,6 +63,17 @@ def get_legacy_transformers_pipeline(task=None, model_dir=None, device=-1, **kwa
         model_dir, trust_remote_code=trust_remote_code
     )
     tokenizer = transformers.AutoTokenizer.from_pretrained(model_dir, trust_remote_code=trust_remote_code)
+
+    # transformers 4.x `pipeline()` fallback: a bare `translation` task takes the language pair of the
+    # first `translation_XX_to_YY` entry of the model's task_specific_params.
+    if task == "translation" and model.config.task_specific_params:
+        for key in model.config.task_specific_params:
+            if key.startswith("translation"):
+                logger.warning(
+                    '"translation" task was used, instead of "translation_XX_to_YY", defaulting to "%s"', key
+                )
+                task = key
+                break
 
     # `task` is forwarded verbatim: TranslationPipeline needs the language pair it encodes.
     return pipeline_class(model=model, tokenizer=tokenizer, task=task, device=device, **kwargs)
