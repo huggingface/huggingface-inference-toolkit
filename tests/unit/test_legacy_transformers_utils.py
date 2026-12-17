@@ -5,6 +5,9 @@ import transformers
 
 from huggingface_inference_toolkit import legacy_transformers_utils
 
+# A config.json without task_specific_params: transformers v5 then leaves the attribute unset
+MISSING = object()
+
 
 class RecordingPipeline:
     def __init__(self, task, **kwargs):
@@ -14,7 +17,10 @@ class RecordingPipeline:
 @pytest.fixture
 def load_model_with(monkeypatch):
     def load(task_specific_params):
-        model = SimpleNamespace(config=SimpleNamespace(task_specific_params=task_specific_params))
+        config = SimpleNamespace() if task_specific_params is MISSING else SimpleNamespace(
+            task_specific_params=task_specific_params
+        )
+        model = SimpleNamespace(config=config)
         monkeypatch.setattr(
             transformers.AutoModelForSeq2SeqLM, "from_pretrained", classmethod(lambda cls, *a, **k: model)
         )
@@ -34,6 +40,7 @@ def load_model_with(monkeypatch):
         # mbart-large-cc25's config: a bare task takes the pair of its first translation entry
         ("translation", {"summarization": {}, "translation_en_to_ro": {}}, "translation_en_to_ro"),
         ("translation", None, "translation"),
+        ("translation", MISSING, "translation"),
         ("translation", {"summarization": {}}, "translation"),
         ("translation_en_to_fr", {"translation_en_to_ro": {}}, "translation_en_to_fr"),
     ],
