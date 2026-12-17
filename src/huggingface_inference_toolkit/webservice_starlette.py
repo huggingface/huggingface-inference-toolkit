@@ -256,11 +256,15 @@ async def _predict(request):
         serialized_response_body = ContentType.get_serializer(accept).serialize(
             pred, accept
         )
-        # Seconds the handler ran: neither the wait for a slot nor the (de)serialization around it
+        # Seconds the handler ran, and seconds the request waited for a slot before that. Neither
+        # covers the (de)serialization around the call.
         return Response(
             serialized_response_body,
             media_type=accept,
-            headers={"X-Compute-Time": f"{timing.compute:.4f}"},
+            headers={
+                "X-Compute-Time": f"{timing.compute:.4f}",
+                "X-Queued-Time": f"{timing.queued:.4f}",
+            },
         )
     except Exception as e:
         logger.error(e)

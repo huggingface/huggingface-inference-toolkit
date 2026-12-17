@@ -57,9 +57,10 @@ def test_a_prediction_reports_how_long_the_handler_ran():
 
     assert response.status_code == 200
     assert HANDLER_SECONDS <= float(response.headers["x-compute-time"]) < HELD_SECONDS
+    assert 0 <= float(response.headers["x-queued-time"]) < HANDLER_SECONDS
 
 
-def test_the_wait_for_a_slot_is_not_counted():
+def test_the_wait_for_a_slot_is_reported_apart_from_the_run():
     async def predict_behind_a_busy_slot():
         responses = []
 
@@ -76,19 +77,22 @@ def test_the_wait_for_a_slot_is_not_counted():
 
     assert response.status_code == 200
     assert HANDLER_SECONDS <= float(response.headers["x-compute-time"]) < HELD_SECONDS
+    assert float(response.headers["x-queued-time"]) >= HELD_SECONDS
 
 
-def test_an_error_carries_no_compute_time():
+def test_an_error_carries_no_timing():
     response = anyio.run(partial(ws._predict, _request({"not_inputs": "x"})))
 
     assert response.status_code == 400
     assert "x-compute-time" not in response.headers
+    assert "x-queued-time" not in response.headers
 
 
-def test_a_discarded_request_carries_no_compute_time(monkeypatch):
+def test_a_discarded_request_carries_no_timing(monkeypatch):
     monkeypatch.setattr(ws, "should_discard_left", lambda: True)
 
     response = anyio.run(partial(ws._predict, _request({"inputs": "x"}, disconnected=True)))
 
     assert response.status_code == 204
     assert "x-compute-time" not in response.headers
+    assert "x-queued-time" not in response.headers

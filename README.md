@@ -350,6 +350,10 @@ LOG_LEVEL="DEBUG"
 
 A successful prediction carries an `X-Compute-Time` header: the time the handler spent on the request, in seconds, as a decimal number (e.g. `0.8421`). It excludes the time the request waited for a free slot and the decoding and encoding of the payloads, so it can be compared with the request's total latency to tell the two apart. Error responses and the `204` of a discarded request do not carry it.
 
+#### `X-Queued-Time`
+
+A successful prediction also carries an `X-Queued-Time` header: the time the request waited for a free slot before the handler started, in seconds, as a decimal number. It grows when requests arrive faster than the worker serves them. Like `X-Compute-Time`, it is only set on a successful prediction.
+
 ### Overload protection
 
 #### `LATENCY_GUARD_ENABLED`
