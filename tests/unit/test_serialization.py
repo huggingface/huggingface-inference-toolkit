@@ -451,3 +451,27 @@ def test_a_chat_in_the_text_parameter_is_walked():
             path="parameters",
             is_media=False,
         )
+
+
+@pytest.mark.parametrize("mode,image_format", [("RGBA", "PNG"), ("L", "PNG"), ("P", "PNG"), ("CMYK", "TIFF")])
+def test_imager_deserialize_still_converts_non_rgb_modes(mode, image_format):
+    source = Image.new("RGB", (16, 16), "red").convert(mode)
+    body = BytesIO()
+    source.save(body, format=image_format)
+
+    image = Imager.deserialize(body.getvalue())["inputs"]
+
+    assert image.mode == "RGB"
+    assert image.size == (16, 16)
+
+
+def test_imager_deserialize_returns_a_loaded_rgb_image():
+    # An RGB body used to go through `convert("RGB")`, which copied the whole bitmap to hand back
+    # the same pixels. It is decoded in place now, so the image must still arrive loaded.
+    body = BytesIO()
+    Image.new("RGB", (16, 16), "red").save(body, format="PNG")
+
+    image = Imager.deserialize(body.getvalue())["inputs"]
+
+    assert image.mode == "RGB"
+    assert image.im is not None
