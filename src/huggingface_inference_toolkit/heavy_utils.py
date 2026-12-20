@@ -9,8 +9,8 @@ from typing import Any, Dict, Optional, Union
 
 from huggingface_hub import HfApi, login, snapshot_download
 from transformers import WhisperForConditionalGeneration, pipeline
-from transformers.file_utils import is_tf_available, is_torch_available
 from transformers.pipelines import Pipeline
+from transformers.utils import is_torch_available
 
 from huggingface_inference_toolkit.diffusers_utils import (
     get_diffusers_pipeline,
@@ -25,7 +25,7 @@ from huggingface_inference_toolkit.sentence_transformers_utils import (
     get_sentence_transformers_pipeline,
     is_sentence_transformers_available,
 )
-from huggingface_inference_toolkit.utils import create_artifact_filter
+from huggingface_inference_toolkit.utils import create_artifact_filter, is_tf_available
 
 
 def load_repository_from_hf(
