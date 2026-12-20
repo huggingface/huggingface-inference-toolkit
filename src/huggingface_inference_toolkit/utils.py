@@ -127,5 +127,19 @@ def convert_params_to_int_or_bool(params):
     return {k: _coerce_query_param(v) for k, v in params.items()}
 
 
+def is_tf_available() -> bool:
+    """Whether TensorFlow can be used.
+
+    transformers 5.x dropped TensorFlow support and removed `is_tf_available` along with it, so
+    importing it from `transformers` breaks the toolkit on 5.x. Ask transformers when it still
+    exposes the helper (4.x also honours `USE_TF`) and otherwise look for the package itself.
+    """
+    try:
+        from transformers.utils import is_tf_available as transformers_is_tf_available
+    except ImportError:
+        return importlib.util.find_spec("tensorflow") is not None
+    return transformers_is_tf_available()
+
+
 def should_discard_left() -> bool:
     return os.getenv("DISCARD_LEFT", "0").lower() in ["true", "yes", "1"]
