@@ -189,7 +189,14 @@ def test_every_listed_keyword_has_a_type():
 @pytest.mark.parametrize(
     "task,body,message",
     [
-        ("fill-mask", {"inputs": "a [MASK]", "parameters": {"top_k": "2"}}, "`top_k` must be an integer"),
+        ("fill-mask", {"inputs": "a [MASK]", "parameters": {"top_k": "two"}}, "`top_k` must be an integer"),
+        ("fill-mask", {"inputs": "a [MASK]", "parameters": {"top_k": "2.0"}}, "`top_k` must be an integer"),
+        ("fill-mask", {"inputs": "a [MASK]", "parameters": {"top_k": " 2"}}, "`top_k` must be an integer"),
+        ("fill-mask", {"inputs": "a [MASK]", "parameters": {"top_k": "1_0"}}, "`top_k` must be an integer"),
+        ("text-generation", {"inputs": "hi", "parameters": {"temperature": "nan"}}, "`temperature` must be a number"),
+        ("text-generation", {"inputs": "hi", "parameters": {"do_sample": "1"}}, "`do_sample` must be a boolean"),
+        # only numbers and booleans are read from a string
+        ("text-classification", {"inputs": "hi", "parameters": {"truncation": "true"}}, "`truncation` must be one of"),
         ("fill-mask", {"inputs": "a [MASK]", "parameters": {"top_k": True}}, "`top_k` must be an integer"),
         ("fill-mask", {"inputs": "a [MASK]", "parameters": {"targets": [{"a": 1}]}}, "`targets` must be a string or a list"),
         ("text-generation", {"inputs": "hi", "parameters": {"temperature": "hot"}}, "`temperature` must be a number"),
@@ -244,7 +251,7 @@ def test_text_to_image_values_are_checked_too():
     handler = HuggingFaceHandler(FakeDiffusersPipeline())
 
     with pytest.raises(ValueError, match="`num_inference_steps` must be an integer"):
-        handler({"inputs": "a cat", "parameters": {"num_inference_steps": "2"}})
+        handler({"inputs": "a cat", "parameters": {"num_inference_steps": "two"}})
     with pytest.raises(ValueError, match="`target_size` must be a dict"):
         handler({"inputs": "a cat", "parameters": {"target_size": {"height": 8, "width": 8, "other": 1}}})
     assert handler.pipeline.calls == []
@@ -265,3 +272,39 @@ def test_decoded_media_and_plain_templates_are_accepted():
     handler = HuggingFaceHandler(FakePipeline("zero-shot-classification"))
     handler({"inputs": "hi", "parameters": {"candidate_labels": "a, b", "hypothesis_template": "About {}."}})
     assert handler.pipeline.calls[0][1]["hypothesis_template"] == "About {}."
+
+
+def test_a_number_or_a_boolean_sent_as_a_string_reaches_the_pipeline_as_the_value():
+    handler = HuggingFaceHandler(FakePipeline("text-generation"))
+
+    handler(
+        {
+            "inputs": "hi",
+            "parameters": {
+                "max_new_tokens": "5",
+                "temperature": "0.7",
+                "top_p": "1",
+                "repetition_penalty": "1e0",
+                "do_sample": "True",
+                "generate_kwargs": {"num_beams": "-2", "use_cache": "false"},
+            },
+        }
+    )
+    kwargs = handler.pipeline.calls[0][1]
+    assert kwargs == {
+        "max_new_tokens": 5,
+        "temperature": 0.7,
+        "top_p": 1,
+        "repetition_penalty": 1.0,
+        "do_sample": True,
+        "num_beams": -2,
+        "use_cache": False,
+    }
+    assert [type(value) for value in kwargs.values()] == [int, float, int, float, bool, int, bool]
+
+
+def test_a_nested_generation_setting_sent_as_a_string_is_converted_in_place():
+    handler = HuggingFaceHandler(FakePipeline("automatic-speech-recognition"))
+
+    handler({"inputs": b"", "parameters": {"generate_kwargs": {"num_beams": "2", "language": "french"}}})
+    assert handler.pipeline.calls == [(b"", {"generate_kwargs": {"num_beams": 2, "language": "french"}})]
