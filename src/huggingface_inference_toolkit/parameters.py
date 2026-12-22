@@ -16,12 +16,40 @@ Only add a keyword whose value, in the type given to it, cannot make the library
 a file or open a URL.
 """
 
-from typing import Any, Callable, Dict, FrozenSet, NamedTuple
+import re
+from typing import Any, Callable, Dict, FrozenSet, NamedTuple, Optional
+
+_INT = re.compile(r"[+-]?[0-9]+")
+_FLOAT = re.compile(r"[+-]?([0-9]+\.?[0-9]*|\.[0-9]+)([eE][+-]?[0-9]+)?")
 
 
 class _Type(NamedTuple):
     description: str
     accepts: Callable[[Any], bool]
+    # Turns the string form of a value into the value, or raises `ValueError`. Callers do send
+    # `"2"` for `2`: what reaches the pipeline is then the number, never the string.
+    from_str: Optional[Callable[[str], Any]] = None
+
+
+def _int_from_str(value: str) -> int:
+    # Not `int()` alone: it also takes spaces, underscores and non-ASCII digits
+    if not _INT.fullmatch(value):
+        raise ValueError(value)
+    return int(value)
+
+
+def _number_from_str(value: str) -> Any:
+    if _INT.fullmatch(value):
+        return int(value)
+    if not _FLOAT.fullmatch(value):
+        raise ValueError(value)
+    return float(value)
+
+
+def _bool_from_str(value: str) -> bool:
+    if value.lower() not in ("true", "false"):
+        raise ValueError(value)
+    return value.lower() == "true"
 
 
 def _is_int(value: Any) -> bool:
@@ -64,9 +92,9 @@ def _is_plain_template(value: Any) -> bool:
     return isinstance(value, str) and "{" not in value.replace("{}", "") and "}" not in value.replace("{}", "")
 
 
-BOOL = _Type("a boolean", lambda value: isinstance(value, bool))
-INT = _Type("an integer", _is_int)
-NUMBER = _Type("a number", _is_number)
+BOOL = _Type("a boolean", lambda value: isinstance(value, bool), _bool_from_str)
+INT = _Type("an integer", _is_int, _int_from_str)
+NUMBER = _Type("a number", _is_number, _number_from_str)
 STR = _Type("a string", _is_str)
 STR_LIST = _Type("a list of strings", _is_list_of(_is_str))
 STR_OR_STR_LIST = _Type("a string or a list of strings", lambda value: _is_str(value) or _is_list_of(_is_str)(value))
@@ -304,12 +332,17 @@ def _check(task: str, where: str, kwargs: Dict[str, Any], allowed: FrozenSet[str
         raise ValueError(
             f"{where} {unknown} not supported for task `{task}`. Supported: {sorted(allowed) or 'none'}."
         )
-    for key, value in kwargs.items():
+    for key, value in list(kwargs.items()):
         # `null` asks for the default, as leaving the keyword out does. `generate_kwargs` is a
         # dict of keywords, checked on its own.
         if value is None or key == "generate_kwargs":
             continue
         expected = KEYWORD_TYPES[key]
+        if isinstance(value, str) and expected.from_str is not None:
+            try:
+                value = kwargs[key] = expected.from_str(value)
+            except ValueError:
+                pass
         if not expected.accepts(value):
             raise ValueError(f"`{key}` must be {expected.description} for task `{task}`.")
 
@@ -317,7 +350,8 @@ def _check(task: str, where: str, kwargs: Dict[str, Any], allowed: FrozenSet[str
 def check_pipeline_kwargs(task: str, inputs: Any, parameters: Any) -> None:
     """
     Raise a `ValueError` unless every keyword about to reach the pipeline is accepted for `task`
-    and carries a value of the type that keyword takes.
+    and carries a value of the type that keyword takes. A number or a boolean sent as a string is
+    replaced, in `inputs` and `parameters` themselves, by the value it spells.
 
     Call it last, on what the pipeline is about to be called with: after the handler has renamed
     and flattened the request's keys.
