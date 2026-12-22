@@ -8,7 +8,7 @@ from huggingface_inference_toolkit.const import HF_TRUST_REMOTE_CODE
 from huggingface_inference_toolkit.env_utils import api_inference_compat, ignore_custom_handler
 from huggingface_inference_toolkit.latency_guard import latency_guard
 from huggingface_inference_toolkit.logging import logger
-from huggingface_inference_toolkit.parameters import check_pipeline_kwargs
+from huggingface_inference_toolkit.parameters import check_pipeline_kwargs, read_bool
 from huggingface_inference_toolkit.utils import check_and_register_custom_pipeline_from_directory
 
 
@@ -139,6 +139,18 @@ class HuggingFaceHandler:
                     "key `text` or `sequences`, and `parameters` to be a dict containing either `candidate_labels` "
                     "or `candidateLabels`."
                 )
+
+        if (
+            self.pipeline.task == "text-classification"
+            and isinstance(parameters, dict)
+            and "return_all_scores" in parameters
+        ):
+            # What `top_k` was called before, and callers still send it: every label when true, the
+            # best one otherwise. A `top_k` sent along with it wins. Read here, ahead of the
+            # default `top_k` below, and never forwarded: transformers 5 no longer knows it.
+            return_all_scores = read_bool("return_all_scores", parameters.pop("return_all_scores"))
+            if return_all_scores is not None:
+                parameters.setdefault("top_k", None if return_all_scores else 1)
 
         if api_inference_compat():
             if self.pipeline.task == "text-classification" and isinstance(inputs, str):

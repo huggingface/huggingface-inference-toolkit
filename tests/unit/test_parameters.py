@@ -5,6 +5,7 @@ from huggingface_inference_toolkit.parameters import (
     GENERATION_PARAMETERS,
     KEYWORD_TYPES,
     SPEECH_GENERATION_PARAMETERS,
+    TASK_IGNORED_PARAMETERS,
     TASK_INPUT_KEYS,
     TASK_PARAMETERS,
 )
@@ -175,7 +176,7 @@ def test_no_list_accepts_a_keyword_that_loads_code_or_objects():
 
 def _listed():
     listed = set(SPEECH_GENERATION_PARAMETERS)
-    for keys in (*TASK_PARAMETERS.values(), *TASK_INPUT_KEYS.values()):
+    for keys in (*TASK_PARAMETERS.values(), *TASK_IGNORED_PARAMETERS.values(), *TASK_INPUT_KEYS.values()):
         listed |= keys
     return listed
 
@@ -308,3 +309,78 @@ def test_a_nested_generation_setting_sent_as_a_string_is_converted_in_place():
 
     handler({"inputs": b"", "parameters": {"generate_kwargs": {"num_beams": "2", "language": "french"}}})
     assert handler.pipeline.calls == [(b"", {"generate_kwargs": {"num_beams": 2, "language": "french"}})]
+
+
+@pytest.mark.parametrize(
+    "parameters,expected_kwargs",
+    [
+        ({"return_all_scores": True}, {"top_k": None}),
+        ({"return_all_scores": False}, {"top_k": 1}),
+        ({"return_all_scores": "true"}, {"top_k": None}),
+        # an explicit `top_k` wins
+        ({"return_all_scores": True, "top_k": 2}, {"top_k": 2}),
+        # `null` is the default, as if it had not been sent
+        ({"return_all_scores": None}, {}),
+    ],
+)
+def test_return_all_scores_is_read_as_top_k_and_never_forwarded(parameters, expected_kwargs):
+    handler = HuggingFaceHandler(FakePipeline("text-classification"))
+
+    handler({"inputs": ["hi"], "parameters": parameters})
+    assert handler.pipeline.calls == [(["hi"], expected_kwargs)]
+
+
+def test_return_all_scores_is_read_ahead_of_the_api_inference_default_top_k(monkeypatch):
+    monkeypatch.setenv("API_INFERENCE_COMPAT", "true")
+    handler = HuggingFaceHandler(FakePipeline("text-classification"))
+
+    handler({"inputs": "hi", "parameters": {"return_all_scores": True}})
+    assert handler.pipeline.calls == [(["hi"], {"top_k": None})]
+
+
+def test_return_all_scores_must_be_a_boolean_and_belongs_to_text_classification_only():
+    handler = HuggingFaceHandler(FakePipeline("text-classification"))
+    with pytest.raises(ValueError, match="`return_all_scores` must be a boolean"):
+        handler({"inputs": "hi", "parameters": {"return_all_scores": "/etc/passwd"}})
+    assert handler.pipeline.calls == []
+
+    handler = HuggingFaceHandler(FakePipeline("fill-mask"))
+    with pytest.raises(ValueError, match="not supported for task"):
+        handler({"inputs": "a [MASK]", "parameters": {"return_all_scores": True}})
+    assert handler.pipeline.calls == []
+
+
+def test_feature_extraction_settings_of_other_servers_are_accepted_and_left_out_of_the_call():
+    handler = HuggingFaceHandler(FakePipeline("feature-extraction"))
+
+    handler(
+        {
+            "inputs": "hi",
+            "parameters": {
+                "normalize": "true",
+                "prompt_name": "query",
+                "truncate": True,
+                "truncation_direction": "Right",
+                "truncation": True,
+            },
+        }
+    )
+    assert handler.pipeline.calls == [("hi", {"truncation": True})]
+
+
+@pytest.mark.parametrize(
+    "task,parameters,message",
+    [
+        ("feature-extraction", {"normalize": "yes"}, "`normalize` must be a boolean"),
+        ("feature-extraction", {"prompt_name": ["query"]}, "`prompt_name` must be a string"),
+        ("feature-extraction", {"truncation_direction": "up"}, "`truncation_direction` must be one of"),
+        # ignored for feature-extraction only
+        ("fill-mask", {"normalize": True}, "not supported for task"),
+    ],
+)
+def test_an_ignored_keyword_is_still_checked(task, parameters, message):
+    handler = HuggingFaceHandler(FakePipeline(task))
+
+    with pytest.raises(ValueError, match=message):
+        handler({"inputs": "hi", "parameters": parameters})
+    assert handler.pipeline.calls == []

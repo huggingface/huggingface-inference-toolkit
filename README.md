@@ -60,7 +60,7 @@ curl --request POST \
 }'
 ```
 
-Only the `parameters` known for the task are accepted, and only the keys known for the task when `inputs` is an object: a request carrying any other one is answered with a `400` that lists what the task supports. Each one also has a type, and a value of another type is a `400` too, except a number or a boolean sent as a string (`"2"`, `"0.7"`, `"true"`), which is converted. The lists and the types are in [`parameters.py`](src/huggingface_inference_toolkit/parameters.py). This does not apply to a [custom handler](#custom-handler-and-dependency-support), which receives the request body as is.
+Only the `parameters` known for the task are accepted, and only the keys known for the task when `inputs` is an object: a request carrying any other one is answered with a `400` that lists what the task supports. Each one also has a type, and a value of another type is a `400` too, except a number or a boolean sent as a string (`"2"`, `"0.7"`, `"true"`), which is converted. The lists and the types are in [`parameters.py`](src/huggingface_inference_toolkit/parameters.py). Two exceptions, for what callers already send: `return_all_scores` of `text-classification` is read as the `top_k` it used to stand for (every label when true, the best one otherwise), and the `feature-extraction` settings `normalize`, `prompt_name`, `truncate` and `truncation_direction` are accepted and ignored. This does not apply to a [custom handler](#custom-handler-and-dependency-support), which receives the request body as is.
 
 ### Custom Handler and dependency support
 
