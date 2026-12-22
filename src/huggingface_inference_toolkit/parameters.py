@@ -1,5 +1,5 @@
 """
-The keyword arguments a request may reach a pipeline with.
+The keyword arguments a request may reach a pipeline with, and the values each may carry.
 
 The handler spreads the request's `parameters`, and `inputs` when it is a dict, into the pipeline
 call as keyword arguments. A pipeline hands the ones it does not know to the tokenizer or to
@@ -8,12 +8,177 @@ added `custom_generate`, which downloads and runs code from a Hub repository. So
 forwarded unless it is listed here, for the task being served: an unknown keyword is an error, and
 a task that is not listed accepts no keyword at all.
 
-Only add a keyword whose value cannot make the library load code, read a file or open a URL.
+A known keyword is not enough either: the libraries read more than one kind of value under the
+same name, a string where an image is expected being opened as a path or a URL. So every keyword
+has a type in `KEYWORD_TYPES`, and a value of any other shape is an error too.
+
+Only add a keyword whose value, in the type given to it, cannot make the library load code, read
+a file or open a URL.
 """
 
-from typing import Any, Dict, FrozenSet
+from typing import Any, Callable, Dict, FrozenSet, NamedTuple
 
-# Sampling and search settings of `model.generate()`: numbers and booleans only
+
+class _Type(NamedTuple):
+    description: str
+    accepts: Callable[[Any], bool]
+
+
+def _is_int(value: Any) -> bool:
+    return isinstance(value, int) and not isinstance(value, bool)
+
+
+def _is_number(value: Any) -> bool:
+    return isinstance(value, (int, float)) and not isinstance(value, bool)
+
+
+def _is_str(value: Any) -> bool:
+    return isinstance(value, str)
+
+
+def _is_list_of(accepts: Callable[[Any], bool]) -> Callable[[Any], bool]:
+    return lambda value: isinstance(value, list) and all(accepts(item) for item in value)
+
+
+def _has_no_str(value: Any) -> bool:
+    # Decoded media is bytes, an image or an array, alone or in a list: never a string, which the
+    # pipeline would open as a path or a URL
+    if isinstance(value, (list, tuple)):
+        return all(_has_no_str(item) for item in value)
+    if isinstance(value, dict):
+        return all(_has_no_str(item) for item in value.values())
+    return not isinstance(value, str)
+
+
+def _one_of(*choices: Any) -> _Type:
+    # Compared with the type, so that `1` is not taken for `True`
+    return _Type(
+        f"one of {list(choices)}",
+        lambda value: any(type(value) is type(choice) and value == choice for choice in choices),
+    )
+
+
+def _is_plain_template(value: Any) -> bool:
+    # The pipeline fills the template with `str.format`, which also resolves attribute and index
+    # lookups (`{0.__class__}`): only the bare `{}` placeholder is accepted
+    return isinstance(value, str) and "{" not in value.replace("{}", "") and "}" not in value.replace("{}", "")
+
+
+BOOL = _Type("a boolean", lambda value: isinstance(value, bool))
+INT = _Type("an integer", _is_int)
+NUMBER = _Type("a number", _is_number)
+STR = _Type("a string", _is_str)
+STR_LIST = _Type("a list of strings", _is_list_of(_is_str))
+STR_OR_STR_LIST = _Type("a string or a list of strings", lambda value: _is_str(value) or _is_list_of(_is_str)(value))
+MEDIA = _Type("the media content itself, not a string", _has_no_str)
+
+KEYWORD_TYPES: Dict[str, _Type] = {
+    # generation
+    "do_sample": BOOL,
+    "early_stopping": _one_of(True, False, "never"),
+    "epsilon_cutoff": NUMBER,
+    "eta_cutoff": NUMBER,
+    "language": STR,
+    "length_penalty": NUMBER,
+    "max_length": INT,
+    "max_new_tokens": INT,
+    "min_length": INT,
+    "min_new_tokens": INT,
+    "no_repeat_ngram_size": INT,
+    "num_beam_groups": INT,
+    "num_beams": INT,
+    "num_return_sequences": INT,
+    "penalty_alpha": NUMBER,
+    "repetition_penalty": NUMBER,
+    "task": _one_of("transcribe", "translate"),
+    "temperature": NUMBER,
+    "top_k": INT,
+    "top_p": NUMBER,
+    "typical_p": NUMBER,
+    "use_cache": BOOL,
+    # tokenizer
+    "add_special_tokens": BOOL,
+    "clean_up_tokenization_spaces": BOOL,
+    "padding": _one_of(True, False, "longest", "max_length", "do_not_pad"),
+    "truncation": _one_of(True, False, "longest_first", "only_first", "only_second", "do_not_truncate"),
+    # pipelines
+    "aggregation_strategy": _one_of("none", "simple", "first", "average", "max"),
+    "align_to_words": BOOL,
+    "candidate_labels": STR_OR_STR_LIST,
+    "chunk_length_s": NUMBER,
+    "continue_final_message": BOOL,
+    "doc_stride": INT,
+    "frame_sampling_rate": INT,
+    "function_to_apply": _one_of("sigmoid", "softmax", "none"),
+    "handle_impossible_answer": BOOL,
+    "handle_long_generation": _one_of("hole"),
+    "hypothesis_template": _Type("a string whose only placeholder is `{}`", _is_plain_template),
+    "ignore_labels": STR_LIST,
+    "lang": STR,
+    "mask_threshold": NUMBER,
+    "max_answer_len": INT,
+    "max_question_len": INT,
+    "max_seq_len": INT,
+    "multi_label": BOOL,
+    "num_frames": INT,
+    "overlap_mask_area_threshold": NUMBER,
+    "prefix": STR,
+    "return_full_text": BOOL,
+    "return_timestamps": _one_of(True, False, "word", "char"),
+    "sequential": BOOL,
+    "src_lang": STR,
+    "stop_sequence": STR,
+    "stride": INT,
+    "stride_length_s": _Type(
+        "a number or a list of two numbers",
+        lambda value: _is_number(value) or (_is_list_of(_is_number)(value) and len(value) == 2),
+    ),
+    "subtask": _one_of("semantic", "instance", "panoptic"),
+    "targets": STR_OR_STR_LIST,
+    "tgt_lang": STR,
+    "threshold": NUMBER,
+    "word_boxes": _Type(
+        "a list of [word, [x0, y0, x1, y1]] pairs",
+        _is_list_of(
+            lambda pair: isinstance(pair, list)
+            and len(pair) == 2
+            and _is_str(pair[0])
+            and _is_list_of(_is_number)(pair[1])
+        ),
+    ),
+    # text-to-image
+    "guidance_scale": NUMBER,
+    "height": INT,
+    "negative_prompt": STR,
+    "num_images_per_prompt": INT,
+    "num_inference_steps": INT,
+    "output_type": STR,
+    "seed": INT,
+    "target_size": _Type(
+        "a dict with an integer `height` and `width`",
+        lambda value: isinstance(value, dict)
+        and set(value) == {"height", "width"}
+        and all(_is_int(item) for item in value.values()),
+    ),
+    "width": INT,
+    # keys of a dict `inputs`
+    "context": STR_OR_STR_LIST,
+    "image": MEDIA,
+    "images": MEDIA,
+    "prompt": STR,
+    "query": STR_OR_STR_LIST,
+    "question": STR_OR_STR_LIST,
+    "sequences": STR_OR_STR_LIST,
+    "table": _Type(
+        "a dict of column name to list of string cells",
+        lambda value: isinstance(value, dict) and all(_is_str(k) and _is_list_of(_is_str)(v) for k, v in value.items()),
+    ),
+    # A plain prompt or chat messages. The media a chat message carries is resolved by
+    # `decode_media_string_input` before the handler runs.
+    "text": _Type("a string or a list", lambda value: isinstance(value, (str, list))),
+}
+
+# Sampling and search settings of `model.generate()`
 GENERATION_PARAMETERS = frozenset(
     {
         "do_sample",
@@ -133,17 +298,26 @@ TASK_INPUT_KEYS: Dict[str, FrozenSet[str]] = {
 }
 
 
-def _reject_unknown(task: str, where: str, keys: Any, allowed: FrozenSet[str]) -> None:
-    unknown = sorted(str(key) for key in keys if key not in allowed)
+def _check(task: str, where: str, kwargs: Dict[str, Any], allowed: FrozenSet[str]) -> None:
+    unknown = sorted(str(key) for key in kwargs if key not in allowed)
     if unknown:
         raise ValueError(
             f"{where} {unknown} not supported for task `{task}`. Supported: {sorted(allowed) or 'none'}."
         )
+    for key, value in kwargs.items():
+        # `null` asks for the default, as leaving the keyword out does. `generate_kwargs` is a
+        # dict of keywords, checked on its own.
+        if value is None or key == "generate_kwargs":
+            continue
+        expected = KEYWORD_TYPES[key]
+        if not expected.accepts(value):
+            raise ValueError(f"`{key}` must be {expected.description} for task `{task}`.")
 
 
 def check_pipeline_kwargs(task: str, inputs: Any, parameters: Any) -> None:
     """
-    Raise a `ValueError` unless every keyword about to reach the pipeline is accepted for `task`.
+    Raise a `ValueError` unless every keyword about to reach the pipeline is accepted for `task`
+    and carries a value of the type that keyword takes.
 
     Call it last, on what the pipeline is about to be called with: after the handler has renamed
     and flattened the request's keys.
@@ -151,17 +325,16 @@ def check_pipeline_kwargs(task: str, inputs: Any, parameters: Any) -> None:
     if task.startswith("translation"):
         # transformers also names the language pair in the task: `translation_en_to_fr`
         task = "translation"
-    allowed = TASK_PARAMETERS.get(task, frozenset())
 
     if not isinstance(parameters, dict):
         raise ValueError(f"`parameters` must be a dict, but a `{type(parameters).__name__}` was provided instead.")
-    _reject_unknown(task, "Parameters", parameters, allowed)
+    _check(task, "Parameters", parameters, TASK_PARAMETERS.get(task, frozenset()))
 
     if "generate_kwargs" in parameters:
         generate_kwargs = parameters["generate_kwargs"]
         if not isinstance(generate_kwargs, dict):
             raise ValueError("`generate_kwargs` must be a dict.")
-        _reject_unknown(
+        _check(
             task,
             "Generation parameters",
             generate_kwargs,
@@ -169,4 +342,4 @@ def check_pipeline_kwargs(task: str, inputs: Any, parameters: Any) -> None:
         )
 
     if isinstance(inputs, dict):
-        _reject_unknown(task, "Input keys", inputs, TASK_INPUT_KEYS.get(task, frozenset()))
+        _check(task, "Input keys", inputs, TASK_INPUT_KEYS.get(task, frozenset()))

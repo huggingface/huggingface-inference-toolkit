@@ -1,7 +1,13 @@
 import pytest
 
 from huggingface_inference_toolkit.handler import HuggingFaceHandler, VertexAIHandler
-from huggingface_inference_toolkit.parameters import GENERATION_PARAMETERS, TASK_INPUT_KEYS, TASK_PARAMETERS
+from huggingface_inference_toolkit.parameters import (
+    GENERATION_PARAMETERS,
+    KEYWORD_TYPES,
+    SPEECH_GENERATION_PARAMETERS,
+    TASK_INPUT_KEYS,
+    TASK_PARAMETERS,
+)
 
 
 class FakePipeline:
@@ -164,7 +170,98 @@ def test_no_list_accepts_a_keyword_that_loads_code_or_objects():
         "tokenizer",
         "trust_remote_code",
     }
-    listed = set(GENERATION_PARAMETERS)
+    assert not _listed() & never
+
+
+def _listed():
+    listed = set(SPEECH_GENERATION_PARAMETERS)
     for keys in (*TASK_PARAMETERS.values(), *TASK_INPUT_KEYS.values()):
         listed |= keys
-    assert not listed & never
+    return listed
+
+
+def test_every_listed_keyword_has_a_type():
+    # `generate_kwargs` is a dict of keywords, each checked against its own type
+    assert _listed() - {"generate_kwargs"} == set(KEYWORD_TYPES)
+    assert GENERATION_PARAMETERS < SPEECH_GENERATION_PARAMETERS
+
+
+@pytest.mark.parametrize(
+    "task,body,message",
+    [
+        ("fill-mask", {"inputs": "a [MASK]", "parameters": {"top_k": "2"}}, "`top_k` must be an integer"),
+        ("fill-mask", {"inputs": "a [MASK]", "parameters": {"top_k": True}}, "`top_k` must be an integer"),
+        ("fill-mask", {"inputs": "a [MASK]", "parameters": {"targets": [{"a": 1}]}}, "`targets` must be a string or a list"),
+        ("text-generation", {"inputs": "hi", "parameters": {"temperature": "hot"}}, "`temperature` must be a number"),
+        ("text-generation", {"inputs": "hi", "parameters": {"max_new_tokens": {"a": 1}}}, "`max_new_tokens` must be"),
+        ("text-generation", {"inputs": "hi", "parameters": {"do_sample": 1}}, "`do_sample` must be a boolean"),
+        (
+            "text-generation",
+            {"inputs": "hi", "parameters": {"generate_kwargs": {"num_beams": [1]}}},
+            "`num_beams` must be an integer",
+        ),
+        (
+            "automatic-speech-recognition",
+            {"inputs": b"", "parameters": {"generate_kwargs": {"task": "anything"}}},
+            "`task` must be one of",
+        ),
+        (
+            "token-classification",
+            {"inputs": "hi", "parameters": {"aggregation_strategy": "other"}},
+            "`aggregation_strategy` must be one of",
+        ),
+        ("text-classification", {"inputs": "hi", "parameters": {"truncation": 1}}, "`truncation` must be one of"),
+        (
+            "zero-shot-classification",
+            {"inputs": "hi", "parameters": {"candidate_labels": ["a"], "hypothesis_template": "{0.__class__}"}},
+            "`hypothesis_template` must be a string whose only placeholder",
+        ),
+        # a string in a media position is a path or a URL to the pipeline
+        ("image-classification", {"inputs": {"images": "/etc/passwd"}}, "`images` must be the media content itself"),
+        ("image-classification", {"inputs": {"images": [b"", "http://x"]}}, "`images` must be the media content itself"),
+        (
+            "visual-question-answering",
+            {"inputs": {"image": "http://x", "question": "q"}},
+            "`image` must be the media content itself",
+        ),
+        ("question-answering", {"inputs": {"question": {"a": 1}, "context": "c"}}, "`question` must be a string"),
+        (
+            "table-question-answering",
+            {"inputs": {"query": "q", "table": {"a": "/etc/passwd"}}},
+            "`table` must be a dict of column name",
+        ),
+    ],
+)
+def test_a_listed_keyword_with_a_value_of_another_type_never_reaches_the_pipeline(task, body, message):
+    handler = HuggingFaceHandler(FakePipeline(task))
+
+    with pytest.raises(ValueError, match=message):
+        handler(body)
+    assert handler.pipeline.calls == []
+
+
+def test_text_to_image_values_are_checked_too():
+    handler = HuggingFaceHandler(FakeDiffusersPipeline())
+
+    with pytest.raises(ValueError, match="`num_inference_steps` must be an integer"):
+        handler({"inputs": "a cat", "parameters": {"num_inference_steps": "2"}})
+    with pytest.raises(ValueError, match="`target_size` must be a dict"):
+        handler({"inputs": "a cat", "parameters": {"target_size": {"height": 8, "width": 8, "other": 1}}})
+    assert handler.pipeline.calls == []
+
+
+def test_null_asks_for_the_default():
+    handler = HuggingFaceHandler(FakePipeline("text-classification"))
+
+    handler({"inputs": "hi", "parameters": {"top_k": None}})
+    assert handler.pipeline.calls == [("hi", {"top_k": None})]
+
+
+def test_decoded_media_and_plain_templates_are_accepted():
+    handler = HuggingFaceHandler(FakePipeline("visual-question-answering"))
+    handler({"inputs": {"image": b"png", "question": "q"}, "parameters": {"top_k": 1}})
+    assert handler.pipeline.calls == [(None, {"image": b"png", "question": "q", "top_k": 1})]
+
+    handler = HuggingFaceHandler(FakePipeline("zero-shot-classification"))
+    handler({"inputs": "hi", "parameters": {"candidate_labels": "a, b", "hypothesis_template": "About {}."}})
+    assert handler.pipeline.calls[0][1]["hypothesis_template"] == "About {}."
