@@ -8,6 +8,7 @@ from huggingface_inference_toolkit.const import HF_TRUST_REMOTE_CODE
 from huggingface_inference_toolkit.env_utils import api_inference_compat, ignore_custom_handler
 from huggingface_inference_toolkit.latency_guard import latency_guard
 from huggingface_inference_toolkit.logging import logger
+from huggingface_inference_toolkit.parameters import check_pipeline_kwargs, read_bool
 from huggingface_inference_toolkit.utils import check_and_register_custom_pipeline_from_directory
 
 
@@ -81,6 +82,7 @@ class HuggingFaceHandler:
                     self.pipeline(**inputs) if isinstance(inputs, dict) else self.pipeline(inputs)
                 )
             # diffusers does support kwargs
+            check_pipeline_kwargs("text-to-image", inputs, parameters)
             return (  # type: ignore
                 self.pipeline(**inputs, **parameters)
                 if isinstance(inputs, dict)
@@ -138,6 +140,18 @@ class HuggingFaceHandler:
                     "or `candidateLabels`."
                 )
 
+        if (
+            self.pipeline.task == "text-classification"
+            and isinstance(parameters, dict)
+            and "return_all_scores" in parameters
+        ):
+            # What asked for every label before `top_k` did, and callers still send it. True is read
+            # as that, unless a `top_k` comes with it; false asks for nothing, so the default
+            # applies. Read here, ahead of the default `top_k` below, and never forwarded:
+            # transformers 5 no longer knows it.
+            if read_bool("return_all_scores", parameters.pop("return_all_scores")):
+                parameters.setdefault("top_k", None)
+
         if api_inference_compat():
             if self.pipeline.task == "text-classification" and isinstance(inputs, str):
                 # A single string is sent as a batch of one, with the whole ranking asked for
@@ -150,6 +164,7 @@ class HuggingFaceHandler:
                     "aggregation_strategy", os.environ.get("DEFAULT_AGGREGATION_STRATEGY", "simple")
                 )
 
+        check_pipeline_kwargs(self.pipeline.task, inputs, parameters)
         resp = (
             self.pipeline(**inputs, **parameters) if isinstance(inputs, dict) else self.pipeline(inputs, **parameters)  # type: ignore
         )
