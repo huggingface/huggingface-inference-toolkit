@@ -60,6 +60,8 @@ curl --request POST \
 }'
 ```
 
+Only the `parameters` known for the task are accepted, and only the keys known for the task when `inputs` is an object: a request carrying any other one is answered with a `400` that lists what the task supports. The lists are in [`parameters.py`](src/huggingface_inference_toolkit/parameters.py). This does not apply to a [custom handler](#custom-handler-and-dependency-support), which receives the request body as is.
+
 ### Custom Handler and dependency support
 
 The Hugging Face Inference Toolkit allows user to provide a custom inference through a `handler.py` file which is located in the repository.

@@ -8,6 +8,7 @@ from huggingface_inference_toolkit.const import HF_TRUST_REMOTE_CODE
 from huggingface_inference_toolkit.env_utils import api_inference_compat, ignore_custom_handler
 from huggingface_inference_toolkit.latency_guard import latency_guard
 from huggingface_inference_toolkit.logging import logger
+from huggingface_inference_toolkit.parameters import check_pipeline_kwargs
 from huggingface_inference_toolkit.utils import check_and_register_custom_pipeline_from_directory
 
 
@@ -81,6 +82,7 @@ class HuggingFaceHandler:
                     self.pipeline(**inputs) if isinstance(inputs, dict) else self.pipeline(inputs)
                 )
             # diffusers does support kwargs
+            check_pipeline_kwargs("text-to-image", inputs, parameters)
             return (  # type: ignore
                 self.pipeline(**inputs, **parameters)
                 if isinstance(inputs, dict)
@@ -150,6 +152,7 @@ class HuggingFaceHandler:
                     "aggregation_strategy", os.environ.get("DEFAULT_AGGREGATION_STRATEGY", "simple")
                 )
 
+        check_pipeline_kwargs(self.pipeline.task, inputs, parameters)
         resp = (
             self.pipeline(**inputs, **parameters) if isinstance(inputs, dict) else self.pipeline(inputs, **parameters)  # type: ignore
         )
