@@ -145,12 +145,12 @@ class HuggingFaceHandler:
             and isinstance(parameters, dict)
             and "return_all_scores" in parameters
         ):
-            # What `top_k` was called before, and callers still send it: every label when true, the
-            # best one otherwise. A `top_k` sent along with it wins. Read here, ahead of the
-            # default `top_k` below, and never forwarded: transformers 5 no longer knows it.
-            return_all_scores = read_bool("return_all_scores", parameters.pop("return_all_scores"))
-            if return_all_scores is not None:
-                parameters.setdefault("top_k", None if return_all_scores else 1)
+            # What asked for every label before `top_k` did, and callers still send it. True is read
+            # as that, unless a `top_k` comes with it; false asks for nothing, so the default
+            # applies. Read here, ahead of the default `top_k` below, and never forwarded:
+            # transformers 5 no longer knows it.
+            if read_bool("return_all_scores", parameters.pop("return_all_scores")):
+                parameters.setdefault("top_k", None)
 
         if api_inference_compat():
             if self.pipeline.task == "text-classification" and isinstance(inputs, str):
