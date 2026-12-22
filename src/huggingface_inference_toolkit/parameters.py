@@ -148,9 +148,11 @@ KEYWORD_TYPES: Dict[str, _Type] = {
     "max_question_len": INT,
     "max_seq_len": INT,
     "multi_label": BOOL,
+    "normalize": BOOL,
     "num_frames": INT,
     "overlap_mask_area_threshold": NUMBER,
     "prefix": STR,
+    "prompt_name": STR,
     "return_full_text": BOOL,
     "return_timestamps": _one_of(True, False, "word", "char"),
     "sequential": BOOL,
@@ -165,6 +167,8 @@ KEYWORD_TYPES: Dict[str, _Type] = {
     "targets": STR_OR_STR_LIST,
     "tgt_lang": STR,
     "threshold": NUMBER,
+    "truncate": BOOL,
+    "truncation_direction": _one_of("left", "right", "Left", "Right"),
     "word_boxes": _Type(
         "a list of [word, [x0, y0, x1, y1]] pairs",
         _is_list_of(
@@ -308,6 +312,13 @@ TASK_PARAMETERS: Dict[str, FrozenSet[str]] = {
     "zero-shot-object-detection": frozenset({"candidate_labels", "threshold", "top_k"}),
 }
 
+# Per task, the keywords accepted in `parameters` and left out of the pipeline call. The Hub lists
+# them for the task and clients send them, but they are settings of another server: the
+# transformers pipeline has no use for them, and used to drop them without a word.
+TASK_IGNORED_PARAMETERS: Dict[str, FrozenSet[str]] = {
+    "feature-extraction": frozenset({"normalize", "prompt_name", "truncate", "truncation_direction"}),
+}
+
 # Per task, the keywords a dict `inputs` may carry
 TASK_INPUT_KEYS: Dict[str, FrozenSet[str]] = {
     "depth-estimation": frozenset({"images"}),
@@ -347,11 +358,27 @@ def _check(task: str, where: str, kwargs: Dict[str, Any], allowed: FrozenSet[str
             raise ValueError(f"`{key}` must be {expected.description} for task `{task}`.")
 
 
+def read_bool(name: str, value: Any) -> Optional[bool]:
+    """
+    The boolean `value` is or spells, `None` for `null`, and a `ValueError` for anything else.
+    For a keyword the handler reads itself instead of forwarding it.
+    """
+    if isinstance(value, str):
+        try:
+            value = _bool_from_str(value)
+        except ValueError:
+            pass
+    if value is not None and not isinstance(value, bool):
+        raise ValueError(f"`{name}` must be a boolean.")
+    return value
+
+
 def check_pipeline_kwargs(task: str, inputs: Any, parameters: Any) -> None:
     """
     Raise a `ValueError` unless every keyword about to reach the pipeline is accepted for `task`
     and carries a value of the type that keyword takes. A number or a boolean sent as a string is
-    replaced, in `inputs` and `parameters` themselves, by the value it spells.
+    replaced, in `inputs` and `parameters` themselves, by the value it spells. A keyword of
+    `TASK_IGNORED_PARAMETERS` is checked like any other, then removed from `parameters`.
 
     Call it last, on what the pipeline is about to be called with: after the handler has renamed
     and flattened the request's keys.
@@ -362,7 +389,10 @@ def check_pipeline_kwargs(task: str, inputs: Any, parameters: Any) -> None:
 
     if not isinstance(parameters, dict):
         raise ValueError(f"`parameters` must be a dict, but a `{type(parameters).__name__}` was provided instead.")
-    _check(task, "Parameters", parameters, TASK_PARAMETERS.get(task, frozenset()))
+    ignored = TASK_IGNORED_PARAMETERS.get(task, frozenset())
+    _check(task, "Parameters", parameters, TASK_PARAMETERS.get(task, frozenset()) | ignored)
+    for key in ignored:
+        parameters.pop(key, None)
 
     if "generate_kwargs" in parameters:
         generate_kwargs = parameters["generate_kwargs"]
