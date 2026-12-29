@@ -9,9 +9,9 @@ import pytest
 import requests
 from docker import DockerClient
 from transformers.testing_utils import _run_slow_tests, require_torch
-from transformers.utils import is_tf_available
 
 from huggingface_inference_toolkit.heavy_utils import load_repository_from_hf
+from huggingface_inference_toolkit.utils import is_tf_available
 from tests.integ.config import task2input, task2model, task2output, task2validation
 
 require_tf = pytest.mark.skipif(not is_tf_available(), reason="test requires TensorFlow")

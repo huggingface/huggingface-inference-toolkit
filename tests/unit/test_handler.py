@@ -5,7 +5,6 @@ from typing import Dict
 import numpy as np
 import pytest
 from transformers.testing_utils import require_torch
-from transformers.utils import is_tf_available
 
 from huggingface_inference_toolkit.handler import (
     HuggingFaceHandler,
@@ -15,6 +14,7 @@ from huggingface_inference_toolkit.heavy_utils import (
     _is_gpu_available,
     load_repository_from_hf,
 )
+from huggingface_inference_toolkit.utils import is_tf_available
 
 require_tf = pytest.mark.skipif(not is_tf_available(), reason="test requires TensorFlow")
 TASK = "text-classification"

@@ -6,9 +6,8 @@ import tempfile
 from pathlib import Path
 
 import pytest
-from transformers.file_utils import is_torch_available
 from transformers.testing_utils import require_torch, slow
-from transformers.utils import is_tf_available
+from transformers.utils import is_torch_available
 
 from huggingface_inference_toolkit import heavy_utils as hf_heavy_utils
 from huggingface_inference_toolkit.handler import get_inference_handler_either_custom_or_default_handler
@@ -21,6 +20,7 @@ from huggingface_inference_toolkit.heavy_utils import (
 from huggingface_inference_toolkit.utils import (
     check_and_register_custom_pipeline_from_directory,
     convert_params_to_int_or_bool,
+    is_tf_available,
     should_discard_left,
 )
 
