@@ -83,6 +83,14 @@ async def ensure_model_downloaded():
                 await async_call(download_model)
 
 
+# The names transformers also accepts for a task, see `transformers.pipelines.TASK_ALIASES`
+TASK_ALIASES = {
+    "ner": "token-classification",
+    "sentiment-analysis": "text-classification",
+    "vqa": "visual-question-answering",
+}
+
+
 def resolve_task(requested_task):
     """
     The task to serve a request with.
@@ -90,7 +98,11 @@ def resolve_task(requested_task):
     A repository serves one model, but not always through one pipeline: the sentence-transformers
     tasks all answer `feature-extraction` requests with embeddings, which is what a caller asking
     that route for such a repository means.
+
+    transformers also knows some tasks under a second name, and a pipeline built from one keeps
+    it: the task is named here, so that the rest of the toolkit only ever sees one name for it.
     """
+    requested_task = TASK_ALIASES.get(requested_task, requested_task)
     if requested_task == "feature-extraction" and HF_TASK in {
         "sentence-similarity",
         "sentence-embeddings",
@@ -129,7 +141,7 @@ async def prepare_model_artifacts():
         logger.info("Idle unloading enabled, deferring model load to the first request")
         return
     await ensure_model_downloaded()
-    await ensure_handler_loaded(HF_TASK)
+    await ensure_handler_loaded(resolve_task(HF_TASK))
 
 
 @asynccontextmanager

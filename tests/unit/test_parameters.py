@@ -1,3 +1,5 @@
+import inspect
+
 import pytest
 
 from huggingface_inference_toolkit.handler import HuggingFaceHandler, VertexAIHandler
@@ -225,8 +227,8 @@ def test_every_listed_keyword_has_a_type():
             "`hypothesis_template` must be a string whose only placeholder",
         ),
         # a string in a media position is a path or a URL to the pipeline
-        ("image-classification", {"inputs": {"images": "/etc/passwd"}}, "`images` must be the media content itself"),
-        ("image-classification", {"inputs": {"images": [b"", "http://x"]}}, "`images` must be the media content itself"),
+        ("image-classification", {"inputs": {"inputs": "/etc/passwd"}}, "`inputs` must be the media content itself"),
+        ("image-classification", {"inputs": {"inputs": [b"", "http://x"]}}, "`inputs` must be the media content itself"),
         (
             "visual-question-answering",
             {"inputs": {"image": "http://x", "question": "q"}},
@@ -390,3 +392,190 @@ def test_an_ignored_keyword_is_still_checked(task, parameters, message):
     with pytest.raises(ValueError, match=message):
         handler({"inputs": "hi", "parameters": parameters})
     assert handler.pipeline.calls == []
+
+
+def test_a_refused_text_generation_keyword_is_named_the_way_the_client_reads_it():
+    # `InferenceClient.text_generation()` drops the keywords this sentence names and retries
+    from huggingface_hub.inference._client import MODEL_KWARGS_NOT_USED_REGEX
+
+    handler = HuggingFaceHandler(FakePipeline("text-generation"))
+    with pytest.raises(ValueError, match="not supported for task `text-generation`") as error:
+        handler({"inputs": "hi", "parameters": {"seed": 1, "stop": ["a"], "max_new_tokens": 5}})
+    names = MODEL_KWARGS_NOT_USED_REGEX.search(str(error.value)).group(1)
+    assert [name.strip("' ") for name in names.split(",")] == ["seed", "stop"]
+
+    handler = HuggingFaceHandler(FakePipeline("fill-mask"))
+    with pytest.raises(ValueError) as error:
+        handler({"inputs": "a [MASK]", "parameters": {"seed": 1}})
+    assert "model_kwargs" not in str(error.value)
+
+
+def test_speech_recognition_takes_generation_settings_at_the_top_level_and_nested():
+    handler = HuggingFaceHandler(FakePipeline("automatic-speech-recognition"))
+
+    parameters = {
+        "language": "french",
+        "task": "translate",
+        "num_beams": 2,
+        "return_language": True,
+        "generate_kwargs": {
+            "return_timestamps": True,
+            "condition_on_prev_tokens": False,
+            "compression_ratio_threshold": 1.35,
+            "logprob_threshold": -1.0,
+            "no_speech_threshold": 0.6,
+            "temperature": [0.0, 0.2, 0.4],
+        },
+    }
+    handler({"inputs": b"", "parameters": parameters})
+    assert handler.pipeline.calls == [(b"", parameters)]
+
+    with pytest.raises(ValueError, match="`temperature` must be a number or a list of numbers"):
+        handler({"inputs": b"", "parameters": {"generate_kwargs": {"temperature": ["/etc/passwd"]}}})
+
+
+@pytest.mark.parametrize("task", ["zero-shot-image-classification", "zero-shot-object-detection"])
+def test_zero_shot_image_tasks_take_an_object_inputs(task):
+    handler = HuggingFaceHandler(FakePipeline(task))
+
+    handler({"inputs": {"image": b"png"}, "parameters": {"candidate_labels": ["cat", "dog"]}})
+    handler({"inputs": {"image": b"png", "candidate_labels": ["cat", "dog"]}})
+    assert handler.pipeline.calls == [(None, {"image": b"png", "candidate_labels": ["cat", "dog"]})] * 2
+
+    with pytest.raises(ValueError, match="`image` must be the media content itself"):
+        handler({"inputs": {"image": "http://x"}, "parameters": {"candidate_labels": ["cat"]}})
+
+
+@pytest.mark.parametrize(
+    "task,parameters",
+    [
+        (
+            "image-to-image",
+            {
+                "prompt": "a cat",
+                "negative_prompt": "a dog",
+                "guidance_scale": 7.5,
+                "num_inference_steps": 2,
+                "target_size": {"height": 8, "width": 8},
+            },
+        ),
+    ],
+)
+def test_image_to_image_settings_of_other_servers_are_accepted_and_left_out_of_the_call(task, parameters):
+    handler = HuggingFaceHandler(FakePipeline(task))
+
+    handler({"inputs": b"png", "parameters": parameters})
+    assert handler.pipeline.calls == [(b"png", {})]
+
+
+def test_the_model_id_the_client_sends_with_a_table_question_is_left_out_of_the_call():
+    handler = HuggingFaceHandler(FakePipeline("table-question-answering"))
+
+    handler({"inputs": {"query": "q", "table": {"a": ["1", 2, 3.5]}}, "parameters": {"model": "google/tapas-base"}})
+    assert handler.pipeline.calls == [(None, {"query": "q", "table": {"a": ["1", 2, 3.5]}})]
+
+    with pytest.raises(ValueError, match="`model` must be a string"):
+        handler({"inputs": {"query": "q", "table": {}}, "parameters": {"model": {"a": 1}}})
+
+
+@pytest.mark.parametrize(
+    "task,parameters",
+    [
+        ("text-generation", {"min_p": 0.1, "max_time": 2.5, "eos_token_id": [1, 2], "skip_special_tokens": False}),
+        ("summarization", {"eos_token_id": 2}),
+        ("zero-shot-classification", {"candidate_labels": ["a"], "truncation": True}),
+    ],
+)
+def test_more_keywords_callers_send_reach_the_pipeline(task, parameters):
+    handler = HuggingFaceHandler(FakePipeline(task))
+
+    handler({"inputs": "hi", "parameters": dict(parameters)})
+    assert handler.pipeline.calls[0][1].items() >= parameters.items()
+
+
+def test_text_to_image_takes_max_sequence_length():
+    handler = HuggingFaceHandler(FakeDiffusersPipeline())
+
+    handler({"inputs": "a cat", "parameters": {"max_sequence_length": 256}})
+    assert handler.pipeline.calls == [("a cat", {"max_sequence_length": 256})]
+
+
+@pytest.mark.parametrize("value", ["1e999", "-1e999", float("inf"), float("nan")])
+def test_a_number_is_finite(value):
+    handler = HuggingFaceHandler(FakePipeline("text-generation"))
+
+    with pytest.raises(ValueError, match="`top_p` must be a number"):
+        handler({"inputs": "hi", "parameters": {"top_p": value}})
+    assert handler.pipeline.calls == []
+
+
+class LegacyTextClassificationPipeline(FakePipeline):
+    """A text-classification pipeline of transformers 4, which still reads `return_all_scores`."""
+
+    def _sanitize_parameters(self, return_all_scores=None, function_to_apply=None, top_k="", **tokenizer_kwargs):
+        raise NotImplementedError
+
+
+@pytest.mark.parametrize("value,forwarded", [(True, True), ("false", False), (None, None)])
+def test_return_all_scores_is_forwarded_to_a_pipeline_that_still_reads_it(value, forwarded):
+    handler = HuggingFaceHandler(LegacyTextClassificationPipeline("text-classification"))
+
+    handler({"inputs": "hi", "parameters": {"return_all_scores": value}})
+    assert handler.pipeline.calls == [("hi", {"return_all_scores": forwarded})]
+
+    with pytest.raises(ValueError, match="`return_all_scores` must be a boolean"):
+        handler({"inputs": "hi", "parameters": {"return_all_scores": "/etc/passwd"}})
+
+
+class GeneratingPipeline(FakePipeline):
+    """Writes to the `generate_kwargs` it is given, as the image-text-to-text pipeline does."""
+
+    def __call__(self, *args, **kwargs):
+        result = super().__call__(*args, **{k: dict(v) if isinstance(v, dict) else v for k, v in kwargs.items()})
+        kwargs["generate_kwargs"]["generation_config"] = object()
+        return result
+
+
+def test_vertex_instances_do_not_share_the_parameters():
+    handler = VertexAIHandler(GeneratingPipeline("image-text-to-text"))
+
+    body = {"instances": ["a", "b"], "parameters": {"generate_kwargs": {"max_new_tokens": 5}}}
+    assert handler(body) == {"predictions": [[], []]}
+    assert [kwargs for _, kwargs in handler.pipeline.calls] == [{"generate_kwargs": {"max_new_tokens": 5}}] * 2
+
+
+# Keywords transformers takes under `**kwargs` and reads further down, where a signature does not
+# show them. Per task: the keys of a dict `inputs`, then the parameters.
+_READ_FROM_KWARGS = {
+    "object-detection": {"images"},
+    "question-answering": {"context", "question"},
+    "table-question-answering": {"query", "table"},
+    # named in the signature from transformers 4.52 on
+    "zero-shot-image-classification": {"candidate_labels"},
+}
+
+
+def _named(function):
+    parameters = inspect.signature(function).parameters.values()
+    names = {p.name for p in parameters if p.kind not in (p.VAR_POSITIONAL, p.VAR_KEYWORD)} - {"self"}
+    return names, any(p.kind is p.VAR_KEYWORD for p in parameters)
+
+
+def test_the_lists_name_what_the_transformers_pipelines_take():
+    # A keyword listed under a name the pipeline does not take is a 400 from the pipeline for
+    # every caller that follows the list
+    supported_tasks = pytest.importorskip("transformers.pipelines").SUPPORTED_TASKS
+
+    for task, keys in TASK_INPUT_KEYS.items():
+        if task not in supported_tasks:
+            continue
+        named, _ = _named(supported_tasks[task]["impl"].__call__)
+        assert keys <= named | _READ_FROM_KWARGS.get(task, set()), task
+
+    for task, keys in TASK_PARAMETERS.items():
+        if task not in supported_tasks:
+            continue
+        named, takes_any = _named(supported_tasks[task]["impl"]._sanitize_parameters)
+        if not takes_any:
+            # `return_all_scores` is only forwarded to a pipeline that names it
+            assert keys - {"return_all_scores"} <= named | SPEECH_GENERATION_PARAMETERS, task

@@ -70,6 +70,10 @@ def test_requests_racing_for_the_same_task_load_it_once(loads):
         # anything else passes through untouched
         ("sentence-similarity", "sentence-similarity", "sentence-similarity"),
         ("text-classification", "token-classification", "token-classification"),
+        # a second name of a task is replaced by the task
+        ("ner", "ner", "token-classification"),
+        ("sentiment-analysis", "sentiment-analysis", "text-classification"),
+        ("vqa", "vqa", "visual-question-answering"),
     ],
 )
 def test_resolve_task(monkeypatch, hf_task, requested, expected):

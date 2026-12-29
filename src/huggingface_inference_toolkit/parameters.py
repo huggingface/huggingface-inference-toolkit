@@ -16,6 +16,7 @@ Only add a keyword whose value, in the type given to it, cannot make the library
 a file or open a URL.
 """
 
+import math
 import re
 from typing import Any, Callable, Dict, FrozenSet, NamedTuple, Optional
 
@@ -57,7 +58,8 @@ def _is_int(value: Any) -> bool:
 
 
 def _is_number(value: Any) -> bool:
-    return isinstance(value, (int, float)) and not isinstance(value, bool)
+    # Finite: `"1e999"` spells infinity, and so does a bare `Infinity` in a JSON body
+    return isinstance(value, (int, float)) and not isinstance(value, bool) and math.isfinite(value)
 
 
 def _is_str(value: Any) -> bool:
@@ -103,23 +105,33 @@ MEDIA = _Type("the media content itself, not a string", _has_no_str)
 KEYWORD_TYPES: Dict[str, _Type] = {
     # generation
     "do_sample": BOOL,
+    "compression_ratio_threshold": NUMBER,
+    "condition_on_prev_tokens": BOOL,
     "early_stopping": _one_of(True, False, "never"),
+    "eos_token_id": _Type("an integer or a list of integers", lambda value: _is_int(value) or _is_list_of(_is_int)(value)),
     "epsilon_cutoff": NUMBER,
     "eta_cutoff": NUMBER,
     "language": STR,
     "length_penalty": NUMBER,
+    "logprob_threshold": NUMBER,
     "max_length": INT,
     "max_new_tokens": INT,
+    "max_time": NUMBER,
     "min_length": INT,
     "min_new_tokens": INT,
+    "min_p": NUMBER,
     "no_repeat_ngram_size": INT,
+    "no_speech_threshold": NUMBER,
     "num_beam_groups": INT,
     "num_beams": INT,
     "num_return_sequences": INT,
     "penalty_alpha": NUMBER,
     "repetition_penalty": NUMBER,
     "task": _one_of("transcribe", "translate"),
-    "temperature": NUMBER,
+    # Whisper also takes the list of temperatures to fall back through
+    "temperature": _Type(
+        "a number or a list of numbers", lambda value: _is_number(value) or _is_list_of(_is_number)(value), _number_from_str
+    ),
     "top_k": INT,
     "top_p": NUMBER,
     "typical_p": NUMBER,
@@ -147,15 +159,19 @@ KEYWORD_TYPES: Dict[str, _Type] = {
     "max_answer_len": INT,
     "max_question_len": INT,
     "max_seq_len": INT,
+    "model": STR,
     "multi_label": BOOL,
     "normalize": BOOL,
     "num_frames": INT,
     "overlap_mask_area_threshold": NUMBER,
     "prefix": STR,
     "prompt_name": STR,
+    "return_all_scores": BOOL,
     "return_full_text": BOOL,
+    "return_language": BOOL,
     "return_timestamps": _one_of(True, False, "word", "char"),
     "sequential": BOOL,
+    "skip_special_tokens": BOOL,
     "src_lang": STR,
     "stop_sequence": STR,
     "stride": INT,
@@ -181,6 +197,7 @@ KEYWORD_TYPES: Dict[str, _Type] = {
     # text-to-image
     "guidance_scale": NUMBER,
     "height": INT,
+    "max_sequence_length": INT,
     "negative_prompt": STR,
     "num_images_per_prompt": INT,
     "num_inference_steps": INT,
@@ -197,13 +214,17 @@ KEYWORD_TYPES: Dict[str, _Type] = {
     "context": STR_OR_STR_LIST,
     "image": MEDIA,
     "images": MEDIA,
+    "inputs": MEDIA,
     "prompt": STR,
     "query": STR_OR_STR_LIST,
     "question": STR_OR_STR_LIST,
     "sequences": STR_OR_STR_LIST,
     "table": _Type(
-        "a dict of column name to list of string cells",
-        lambda value: isinstance(value, dict) and all(_is_str(k) and _is_list_of(_is_str)(v) for k, v in value.items()),
+        "a dict of column name to list of string or number cells",
+        lambda value: isinstance(value, dict)
+        and all(
+            _is_str(k) and _is_list_of(lambda cell: _is_str(cell) or _is_number(cell))(v) for k, v in value.items()
+        ),
     ),
     # A plain prompt or chat messages. The media a chat message carries is resolved by
     # `decode_media_string_input` before the handler runs.
@@ -215,13 +236,16 @@ GENERATION_PARAMETERS = frozenset(
     {
         "do_sample",
         "early_stopping",
+        "eos_token_id",
         "epsilon_cutoff",
         "eta_cutoff",
         "length_penalty",
         "max_length",
         "max_new_tokens",
+        "max_time",
         "min_length",
         "min_new_tokens",
+        "min_p",
         "no_repeat_ngram_size",
         "num_beam_groups",
         "num_beams",
@@ -236,8 +260,16 @@ GENERATION_PARAMETERS = frozenset(
     }
 )
 
-# Whisper reads these two from its generation arguments
-SPEECH_GENERATION_PARAMETERS = GENERATION_PARAMETERS | {"language", "task"}
+# Whisper reads these from its generation arguments as well
+SPEECH_GENERATION_PARAMETERS = GENERATION_PARAMETERS | {
+    "compression_ratio_threshold",
+    "condition_on_prev_tokens",
+    "language",
+    "logprob_threshold",
+    "no_speech_threshold",
+    "return_timestamps",
+    "task",
+}
 
 _TOKENIZER = frozenset({"truncation", "padding", "max_length"})
 _CLASSIFICATION = frozenset({"function_to_apply", "top_k"})
@@ -256,9 +288,9 @@ _QUESTION_ANSWERING = frozenset(
 # Per task, the keywords accepted in `parameters`
 TASK_PARAMETERS: Dict[str, FrozenSet[str]] = {
     "audio-classification": _CLASSIFICATION,
-    "automatic-speech-recognition": frozenset(
-        {"chunk_length_s", "generate_kwargs", "max_new_tokens", "return_timestamps", "stride_length_s"}
-    ),
+    # The pipeline takes any keyword it does not name as a generation argument
+    "automatic-speech-recognition": SPEECH_GENERATION_PARAMETERS
+    | {"chunk_length_s", "generate_kwargs", "return_language", "stride_length_s"},
     "depth-estimation": frozenset(),
     "document-question-answering": _QUESTION_ANSWERING | {"lang", "word_boxes"},
     "feature-extraction": frozenset({"truncation"}),
@@ -274,7 +306,8 @@ TASK_PARAMETERS: Dict[str, FrozenSet[str]] = {
     "question-answering": _QUESTION_ANSWERING | {"align_to_words"},
     "summarization": _TEXT2TEXT,
     "table-question-answering": frozenset({"padding", "sequential", "truncation"}),
-    "text-classification": _CLASSIFICATION | _TOKENIZER,
+    # `return_all_scores`: see where the handler reads it
+    "text-classification": _CLASSIFICATION | _TOKENIZER | {"return_all_scores"},
     "text-generation": GENERATION_PARAMETERS
     | {
         "add_special_tokens",
@@ -283,6 +316,7 @@ TASK_PARAMETERS: Dict[str, FrozenSet[str]] = {
         "handle_long_generation",
         "prefix",
         "return_full_text",
+        "skip_special_tokens",
         "stop_sequence",
         "truncation",
     },
@@ -291,6 +325,7 @@ TASK_PARAMETERS: Dict[str, FrozenSet[str]] = {
         {
             "guidance_scale",
             "height",
+            "max_sequence_length",
             "negative_prompt",
             "num_images_per_prompt",
             "num_inference_steps",
@@ -307,7 +342,7 @@ TASK_PARAMETERS: Dict[str, FrozenSet[str]] = {
     "video-classification": _CLASSIFICATION | {"frame_sampling_rate", "num_frames"},
     "visual-question-answering": frozenset({"top_k"}),
     "zero-shot-audio-classification": frozenset({"candidate_labels", "hypothesis_template"}),
-    "zero-shot-classification": frozenset({"candidate_labels", "hypothesis_template", "multi_label"}),
+    "zero-shot-classification": frozenset({"candidate_labels", "hypothesis_template", "multi_label", "truncation"}),
     "zero-shot-image-classification": frozenset({"candidate_labels", "hypothesis_template"}),
     "zero-shot-object-detection": frozenset({"candidate_labels", "threshold", "top_k"}),
 }
@@ -317,32 +352,40 @@ TASK_PARAMETERS: Dict[str, FrozenSet[str]] = {
 # transformers pipeline has no use for them, and used to drop them without a word.
 TASK_IGNORED_PARAMETERS: Dict[str, FrozenSet[str]] = {
     "feature-extraction": frozenset({"normalize", "prompt_name", "truncate", "truncation_direction"}),
+    "image-to-image": frozenset({"guidance_scale", "negative_prompt", "num_inference_steps", "prompt", "target_size"}),
+    # `InferenceClient.table_question_answering()` sends the model id with every request
+    "table-question-answering": frozenset({"model"}),
 }
 
 # Per task, the keywords a dict `inputs` may carry
 TASK_INPUT_KEYS: Dict[str, FrozenSet[str]] = {
-    "depth-estimation": frozenset({"images"}),
+    "depth-estimation": frozenset({"inputs"}),
     "document-question-answering": frozenset({"image", "question"}),
-    "image-classification": frozenset({"images"}),
-    "image-segmentation": frozenset({"images"}),
+    "image-classification": frozenset({"inputs"}),
+    "image-segmentation": frozenset({"inputs"}),
     "image-text-to-text": frozenset({"images", "text"}),
     "image-to-image": frozenset({"images"}),
-    "image-to-text": frozenset({"images"}),
+    "image-to-text": frozenset({"inputs"}),
     "object-detection": frozenset({"images"}),
     "question-answering": frozenset({"context", "question"}),
     "table-question-answering": frozenset({"query", "table"}),
     "text-to-image": frozenset({"prompt"}),
     "visual-question-answering": frozenset({"image", "question"}),
     "zero-shot-classification": frozenset({"sequences"}),
+    "zero-shot-image-classification": frozenset({"candidate_labels", "image"}),
+    "zero-shot-object-detection": frozenset({"candidate_labels", "image"}),
 }
 
 
 def _check(task: str, where: str, kwargs: Dict[str, Any], allowed: FrozenSet[str]) -> None:
     unknown = sorted(str(key) for key in kwargs if key not in allowed)
     if unknown:
-        raise ValueError(
-            f"{where} {unknown} not supported for task `{task}`. Supported: {sorted(allowed) or 'none'}."
-        )
+        message = f"{where} {unknown} not supported for task `{task}`. Supported: {sorted(allowed) or 'none'}."
+        if task == "text-generation":
+            # The sentence `generate()` refuses a keyword with. `InferenceClient.text_generation()`
+            # looks for it in a 400, drops the keywords it names and sends the request again.
+            message += f" The following `model_kwargs` are not used by the model: {unknown}"
+        raise ValueError(message)
     for key, value in list(kwargs.items()):
         # `null` asks for the default, as leaving the keyword out does. `generate_kwargs` is a
         # dict of keywords, checked on its own.

@@ -1,3 +1,5 @@
+import copy
+import inspect
 import os
 from pathlib import Path
 from time import perf_counter
@@ -145,11 +147,14 @@ class HuggingFaceHandler:
             and isinstance(parameters, dict)
             and "return_all_scores" in parameters
         ):
-            # What asked for every label before `top_k` did, and callers still send it. True is read
-            # as that, unless a `top_k` comes with it; false asks for nothing, so the default
-            # applies. Read here, ahead of the default `top_k` below, and never forwarded:
-            # transformers 5 no longer knows it.
-            if read_bool("return_all_scores", parameters.pop("return_all_scores")):
+            # What asked for every label before `top_k` did, and callers still send it. A pipeline
+            # that still reads it gets it as sent, so its response keeps the shape it had.
+            # transformers 5 no longer knows it: there, true is read as every label, unless a
+            # `top_k` comes with it, and false asks for nothing, so the default applies. Read here,
+            # ahead of the default `top_k` below.
+            if not self._pipeline_reads("return_all_scores") and read_bool(
+                "return_all_scores", parameters.pop("return_all_scores")
+            ):
                 parameters.setdefault("top_k", None)
 
         if api_inference_compat():
@@ -173,6 +178,10 @@ class HuggingFaceHandler:
             resp = self._reshape_for_api_inference_compat(inputs, resp)
 
         return resp
+
+    def _pipeline_reads(self, keyword: str) -> bool:
+        sanitize = getattr(self.pipeline, "_sanitize_parameters", None)
+        return sanitize is not None and keyword in inspect.signature(sanitize).parameters
 
     def _reshape_for_api_inference_compat(self, inputs: Any, resp: Any) -> Any:
         """
@@ -282,7 +291,8 @@ class VertexAIHandler(HuggingFaceHandler):
         predictions = []
         # iterate over all instances and make predictions
         for inputs in data["instances"]:
-            payload = {"inputs": inputs, "parameters": parameters}
+            # A copy each: the handler and the pipeline both write to the parameters they are given
+            payload = {"inputs": inputs, "parameters": copy.deepcopy(parameters)}
             predictions.append(super().__call__(payload))
 
         # return predictions
