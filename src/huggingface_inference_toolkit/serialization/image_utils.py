@@ -25,7 +25,14 @@ _JPEG_SAFE_MODES = {"RGB", "L", "CMYK"}
 class Imager:
     @staticmethod
     def deserialize(body):
-        image = Image.open(BytesIO(body)).convert("RGB")
+        image = Image.open(BytesIO(body))
+        if image.mode != "RGB":
+            image = image.convert("RGB")
+        else:
+            # `convert("RGB")` on an image that already is RGB copies the whole bitmap, which on a
+            # large photo costs as much as a fifth of the decode. Decode in place instead: the
+            # image is still fully loaded here, as convert() left it, just without the copy.
+            image.load()
         return {"inputs": image}
 
     @staticmethod
