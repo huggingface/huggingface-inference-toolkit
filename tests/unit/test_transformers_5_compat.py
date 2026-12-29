@@ -10,7 +10,17 @@ import importlib
 import sys
 import types
 
+import pytest
+import transformers
 
+
+# transformers 4.x still imports `transformers.file_utils` from its own modules, so hiding it breaks
+# transformers itself there: this test then passed only when another test had already imported
+# `heavy_utils`, and failed when run on its own.
+@pytest.mark.skipif(
+    int(transformers.__version__.split(".")[0]) < 5,
+    reason="transformers 4.x imports transformers.file_utils internally",
+)
 def test_heavy_utils_imports_without_the_removed_file_utils_helpers(monkeypatch):
     # `None` in sys.modules makes any import of the submodule raise ImportError, which is what
     # transformers 5.x does with the helpers it removed from transformers.file_utils.
