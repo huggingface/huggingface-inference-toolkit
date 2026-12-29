@@ -7,7 +7,6 @@ those symbols and then import the toolkit, which failed before the fix with
 """
 
 import importlib
-import importlib.util
 import sys
 import types
 
@@ -31,4 +30,4 @@ def test_is_tf_available_falls_back_when_transformers_has_no_helper(monkeypatch)
 
     from huggingface_inference_toolkit.utils import is_tf_available
 
-    assert is_tf_available() is (importlib.util.find_spec("tensorflow") is not None)
+    assert is_tf_available() is False

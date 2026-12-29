@@ -132,12 +132,12 @@ def is_tf_available() -> bool:
 
     transformers 5.x dropped TensorFlow support and removed `is_tf_available` along with it, so
     importing it from `transformers` breaks the toolkit on 5.x. Ask transformers when it still
-    exposes the helper (4.x also honours `USE_TF`) and otherwise look for the package itself.
+    exposes the helper (4.x also honours `USE_TF`); without it, TensorFlow cannot be used.
     """
     try:
         from transformers.utils import is_tf_available as transformers_is_tf_available
     except ImportError:
-        return importlib.util.find_spec("tensorflow") is not None
+        return False
     return transformers_is_tf_available()
 
 
