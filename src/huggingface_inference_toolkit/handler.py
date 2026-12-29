@@ -1,3 +1,5 @@
+import copy
+import inspect
 import os
 from pathlib import Path
 from time import perf_counter
@@ -8,6 +10,7 @@ from huggingface_inference_toolkit.const import HF_TRUST_REMOTE_CODE
 from huggingface_inference_toolkit.env_utils import api_inference_compat, ignore_custom_handler
 from huggingface_inference_toolkit.latency_guard import latency_guard
 from huggingface_inference_toolkit.logging import logger
+from huggingface_inference_toolkit.parameters import check_pipeline_kwargs, read_bool
 from huggingface_inference_toolkit.utils import check_and_register_custom_pipeline_from_directory
 
 
@@ -81,6 +84,7 @@ class HuggingFaceHandler:
                     self.pipeline(**inputs) if isinstance(inputs, dict) else self.pipeline(inputs)
                 )
             # diffusers does support kwargs
+            check_pipeline_kwargs("text-to-image", inputs, parameters)
             return (  # type: ignore
                 self.pipeline(**inputs, **parameters)
                 if isinstance(inputs, dict)
@@ -138,6 +142,21 @@ class HuggingFaceHandler:
                     "or `candidateLabels`."
                 )
 
+        if (
+            self.pipeline.task == "text-classification"
+            and isinstance(parameters, dict)
+            and "return_all_scores" in parameters
+        ):
+            # What asked for every label before `top_k` did, and callers still send it. A pipeline
+            # that still reads it gets it as sent, so its response keeps the shape it had.
+            # transformers 5 no longer knows it: there, true is read as every label, unless a
+            # `top_k` comes with it, and false asks for nothing, so the default applies. Read here,
+            # ahead of the default `top_k` below.
+            if not self._pipeline_reads("return_all_scores") and read_bool(
+                "return_all_scores", parameters.pop("return_all_scores")
+            ):
+                parameters.setdefault("top_k", None)
+
         if api_inference_compat():
             if self.pipeline.task == "text-classification" and isinstance(inputs, str):
                 # A single string is sent as a batch of one, with the whole ranking asked for
@@ -150,6 +169,7 @@ class HuggingFaceHandler:
                     "aggregation_strategy", os.environ.get("DEFAULT_AGGREGATION_STRATEGY", "simple")
                 )
 
+        check_pipeline_kwargs(self.pipeline.task, inputs, parameters)
         resp = (
             self.pipeline(**inputs, **parameters) if isinstance(inputs, dict) else self.pipeline(inputs, **parameters)  # type: ignore
         )
@@ -158,6 +178,10 @@ class HuggingFaceHandler:
             resp = self._reshape_for_api_inference_compat(inputs, resp)
 
         return resp
+
+    def _pipeline_reads(self, keyword: str) -> bool:
+        sanitize = getattr(self.pipeline, "_sanitize_parameters", None)
+        return sanitize is not None and keyword in inspect.signature(sanitize).parameters
 
     def _reshape_for_api_inference_compat(self, inputs: Any, resp: Any) -> Any:
         """
@@ -267,7 +291,8 @@ class VertexAIHandler(HuggingFaceHandler):
         predictions = []
         # iterate over all instances and make predictions
         for inputs in data["instances"]:
-            payload = {"inputs": inputs, "parameters": parameters}
+            # A copy each: the handler and the pipeline both write to the parameters they are given
+            payload = {"inputs": inputs, "parameters": copy.deepcopy(parameters)}
             predictions.append(super().__call__(payload))
 
         # return predictions
