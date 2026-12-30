@@ -4,7 +4,6 @@ from contextlib import asynccontextmanager
 from pathlib import Path
 from time import perf_counter
 
-import orjson
 from anyio import Semaphore
 from starlette.applications import Starlette
 from starlette.responses import PlainTextResponse, Response
@@ -212,10 +211,10 @@ async def _predict(request):
             await request.body()
         )
         # checks if input schema is correct
-        if "inputs" not in deserialized_body and "instances" not in deserialized_body:
-            raise ValueError(
-                f"Body needs to provide a inputs key, received: {orjson.dumps(deserialized_body)}"
-            )
+        if not isinstance(deserialized_body, dict) or (
+            "inputs" not in deserialized_body and "instances" not in deserialized_body
+        ):
+            raise ValueError("Body must be an object containing 'inputs' or 'instances'.")
 
         # check for query parameter and add them to the body
         if request.query_params and "parameters" not in deserialized_body:

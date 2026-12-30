@@ -38,5 +38,5 @@ gunicorn
 pandas
 # Direct import in src/ (embedding serialization), not just a transitive dep
 numpy
-orjson
+meteorjson>=3.13.0,<4
 einops
