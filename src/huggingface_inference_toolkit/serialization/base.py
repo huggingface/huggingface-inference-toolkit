@@ -39,12 +39,12 @@ IMAGE_INPUT_TASKS = frozenset(
 # Keyword names under which a pipeline takes its media. The handler splats a dict `inputs` into
 # the pipeline as keyword arguments, so a string under one of these is resolved by transformers
 # exactly like a bare `inputs` string. `inputs` is the base `Pipeline.__call__` name and works for
-# every task; `images` / `image` / `audios` / `videos` are the per-task aliases. `url`, `path`,
+# every task; `images` / `image`, `audios` / `audio` and `videos` / `video` are media aliases. `url`, `path`,
 # `base64` and `image_url` are the keys of a chat content item (`{"type": "image", ...}`) that
 # carry the image of an image-text-to-text conversation, and that transformers loads the same way.
 # `instances` is the Vertex AI body, one input per element.
 MEDIA_INPUT_KEYS = frozenset(
-    {"inputs", "instances", "images", "image", "audios", "videos", "url", "path", "base64", "image_url"}
+    {"inputs", "instances", "images", "image", "audios", "audio", "videos", "video", "url", "path", "base64", "image_url"}
 )
 
 # Media tasks the toolkit registers no media type for: nothing in `content_type_mapping` can carry
@@ -197,6 +197,8 @@ def _decode_media(task: Optional[str], deserializer, value, path: str, is_media:
             _decode_media(task, deserializer, item, f"{path}[{index}]", is_media) for index, item in enumerate(value)
         ]
     if isinstance(value, dict):
+        if task == "image-text-to-text" and value.get("type") in ("audio", "video"):
+            raise ValueError(f"'{path}' for task '{task}' contains unsupported {value['type']} chat content.")
         return {
             key: _decode_media(task, deserializer, item, f'{path}["{key}"]' if path else key, key in MEDIA_INPUT_KEYS)
             for key, item in value.items()

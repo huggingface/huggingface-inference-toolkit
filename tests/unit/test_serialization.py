@@ -253,6 +253,11 @@ def test_decode_media_string_input_decodes_the_media_key_of_a_dict(task, key):
     assert decoded["question"] == "what is this?"
 
 
+@pytest.mark.parametrize("key", ["audio", "audios"])
+def test_audio_media_aliases_are_decoded(key):
+    assert decode_media_string_input("automatic-speech-recognition", {key: "Zm9v"}) == {key: b"foo"}
+
+
 @pytest.mark.parametrize(
     "task,key",
     [
@@ -408,7 +413,9 @@ def test_text_values_of_a_media_task_dict_are_left_alone():
         assert decoded[key] == inputs[key]
 
 
-@pytest.mark.parametrize("value", [{"inputs": "/var/lib/nonexistent"}, {"videos": "Zm9v"}, ["http://127.0.0.1/x"]])
+@pytest.mark.parametrize(
+    "value", [{"inputs": "/var/lib/nonexistent"}, {"videos": "Zm9v"}, {"video": "Zm9v"}, ["http://127.0.0.1/x"]]
+)
 def test_video_classification_refuses_a_media_string_in_any_shape(value):
     with pytest.raises(ValueError, match="cannot be a string"):
         decode_media_string_input("video-classification", value)

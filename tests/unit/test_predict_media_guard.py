@@ -157,3 +157,35 @@ def test_invalid_body_is_rejected_without_serializing_it(handler):
     assert response.status_code == 400
     assert json.loads(response.body) == {"error": "Body must be an object containing 'inputs' or 'instances'."}
     assert handler.calls == []
+
+
+@pytest.mark.parametrize("media_type", ["audio", "video"])
+@pytest.mark.parametrize("reference", ["http://127.0.0.1:8080/internal", "/tmp/media.wav", "Zm9v"])
+@pytest.mark.parametrize("shape", ["named", "positional", "instances"])
+def test_unsupported_chat_media_never_reaches_the_handler(handler, monkeypatch, media_type, reference, shape):
+    monkeypatch.setattr(ws, "HF_TASK", "image-text-to-text")
+    chat = [{"role": "user", "content": [{"type": media_type, media_type: reference}]}]
+    if shape == "named":
+        body = {"inputs": {"text": chat}}
+    elif shape == "positional":
+        body = {"inputs": chat}
+    else:
+        body = {"instances": [{"text": chat}]}
+
+    response = _post(body)
+
+    assert response.status_code == 400
+    assert f"unsupported {media_type} chat content" in json.loads(response.body)["error"]
+    assert handler.calls == []
+
+
+def test_image_chat_is_decoded_before_the_handler(handler, monkeypatch):
+    monkeypatch.setattr(ws, "HF_TASK", "image-text-to-text")
+    chat = [{"role": "user", "content": [{"type": "image", "image": _b64_png()}, {"type": "text", "text": "describe"}]}]
+
+    response = _post({"inputs": {"text": chat}})
+
+    assert response.status_code == 200
+    content = handler.calls[0]["inputs"]["text"][0]["content"]
+    assert isinstance(content[0]["image"], Image.Image)
+    assert content[1] == {"type": "text", "text": "describe"}
