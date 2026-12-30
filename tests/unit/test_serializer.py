@@ -1,3 +1,4 @@
+import json
 import os
 
 import numpy as np
@@ -10,6 +11,25 @@ from huggingface_inference_toolkit.serialization import Audioer, Imager, Jsoner
 def test_json_serialization():
     t = {"res": np.array([2.0]), "text": "I like you.", "float": 1.2}
     assert b'{"res":[2.0],"text":"I like you.","float":1.2}' == Jsoner.serialize(t)
+
+
+def test_json_serialization_nested_arrays():
+    nested = 18446744073709551615
+    for _ in range(253):
+        nested = [nested]
+    body = ["A" * 1000] * 118 + [18446744073709551615] * 521 + [nested]
+
+    assert json.loads(Jsoner.serialize(body)) == body
+
+
+def test_json_serialization_wide_float64_array():
+    values = np.full(1000, -np.finfo(np.float64).tiny)
+    assert json.loads(Jsoner.serialize(values)) == values.tolist()
+
+
+def test_json_serialization_preserves_float32_precision():
+    values = np.array([[0.1, 0.2], [0.3, 0.4]], dtype=np.float32)[:, :1]
+    assert Jsoner.serialize(values) == b"[[0.1],[0.3]]"
 
 
 def test_json_image_serialization():

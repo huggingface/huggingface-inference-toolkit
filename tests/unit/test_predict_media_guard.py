@@ -1,9 +1,9 @@
 import base64
+import json
 from functools import partial
 from io import BytesIO
 
 import anyio
-import orjson
 import pytest
 from PIL import Image
 from starlette.requests import Request
@@ -38,8 +38,8 @@ def handler(monkeypatch):
     return handler
 
 
-def _post(body: dict, query_string: bytes = b""):
-    payload = orjson.dumps(body)
+def _post(body, query_string: bytes = b""):
+    payload = json.dumps(body).encode()
 
     async def receive():
         return {"type": "http.request", "body": payload, "more_body": False}
@@ -80,7 +80,7 @@ def test_instances_are_walked_the_same_way(handler):
     # run on it too, or a Vertex deployment gets none of the protection.
     response = _post({"instances": [{"images": _b64_png()}, "/var/lib/nonexistent"]})
     assert response.status_code == 400
-    assert "'instances[1]' for task 'image-classification'" in orjson.loads(response.body)["error"]
+    assert "'instances[1]' for task 'image-classification'" in json.loads(response.body)["error"]
     assert handler.calls == []
 
 
@@ -97,7 +97,7 @@ def test_a_media_keyword_in_parameters_never_reaches_the_handler(handler):
     # overrides the input for image-classification: the guard has to cover it too.
     response = _post({"inputs": _b64_png(), "parameters": {"images": "/var/lib/nonexistent"}})
     assert response.status_code == 400
-    assert "'parameters[\"images\"]' for task 'image-classification'" in orjson.loads(response.body)["error"]
+    assert "'parameters[\"images\"]' for task 'image-classification'" in json.loads(response.body)["error"]
     assert handler.calls == []
 
 
@@ -106,7 +106,7 @@ def test_a_media_keyword_in_the_query_string_never_reaches_the_handler(handler):
     # that merge, not before
     response = _post({"inputs": _b64_png()}, query_string=b"images=http%3A%2F%2F127.0.0.1%3A8080%2Finternal")
     assert response.status_code == 400
-    assert "'parameters[\"images\"]' for task 'image-classification'" in orjson.loads(response.body)["error"]
+    assert "'parameters[\"images\"]' for task 'image-classification'" in json.loads(response.body)["error"]
     assert handler.calls == []
 
 
@@ -133,7 +133,7 @@ def test_a_media_keyword_beside_instances_never_reaches_the_handler(handler, mon
     monkeypatch.setattr(ws, "HF_TASK", task)
     response = _post(body)
     assert response.status_code == 400
-    assert where in orjson.loads(response.body)["error"]
+    assert where in json.loads(response.body)["error"]
     assert handler.calls == []
 
 
@@ -144,3 +144,16 @@ def test_text_keys_at_the_top_level_still_pass(handler):
     body = handler.calls[0]
     assert isinstance(body["inputs"], Image.Image)
     assert body["candidate_labels"] == ["/var/lib/nonexistent"] and body["note"] == "http://x"
+
+
+def test_invalid_body_is_rejected_without_serializing_it(handler):
+    nested = 18446744073709551615
+    for _ in range(253):
+        nested = [nested]
+    body = ["A" * 1000] * 118 + [18446744073709551615] * 521 + [nested]
+
+    response = _post(body)
+
+    assert response.status_code == 400
+    assert json.loads(response.body) == {"error": "Body must be an object containing 'inputs' or 'instances'."}
+    assert handler.calls == []
