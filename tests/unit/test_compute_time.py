@@ -1,7 +1,7 @@
+import json
 from functools import partial
 
 import anyio
-import orjson
 import pytest
 from starlette.requests import Request
 
@@ -31,7 +31,7 @@ def loaded(monkeypatch):
 
 
 def _request(body: dict, disconnected: bool = False):
-    payload = orjson.dumps(body)
+    payload = json.dumps(body).encode()
     messages = [{"type": "http.request", "body": payload, "more_body": False}]
 
     async def receive():
