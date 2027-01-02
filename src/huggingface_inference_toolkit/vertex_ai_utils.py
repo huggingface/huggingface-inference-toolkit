@@ -23,6 +23,9 @@ def _load_repository_from_gcs(
     if artifact_uri.startswith(GCS_URI_PREFIX):
         matches = re.match(f"{GCS_URI_PREFIX}(.*?)/(.*)", artifact_uri)
         bucket_name, prefix = matches.groups()
+        # GCS matches literal prefixes: "models/v1" also matches "models/v10".
+        if prefix and not prefix.endswith("/"):
+            prefix += "/"
 
         gcs_client = storage.Client()
         blobs = gcs_client.list_blobs(bucket_name, prefix=prefix)
